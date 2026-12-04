@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>J.A.R.V.I.S // HUD v10 (Fast PL/EN Voice)</title>
+  <title>J.A.R.V.I.S // HUD v11</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -25,24 +25,10 @@
       background: rgba(8, 18, 34, 0.9);
       z-index: 10;
       font-size: 13px;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .status-dot {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #22d3ee;
-      margin-right: 8px;
-      box-shadow: 0 0 8px #22d3ee;
-    }
-    .controls {
-      display: flex;
       gap: 8px;
-      align-items: center;
       flex-wrap: wrap;
     }
+    .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     button {
       background: rgba(34, 211, 238, 0.14);
       color: #67e8f9;
@@ -72,7 +58,6 @@
       max-width: 100%;
       max-height: 100%;
       border: 1px solid rgba(34, 211, 238, 0.35);
-      box-shadow: 0 0 32px rgba(34, 211, 238, 0.14);
       border-radius: 8px;
     }
     .hud-panel {
@@ -83,59 +68,45 @@
       padding: 9px 12px;
       font-size: 12px;
       line-height: 1.45;
-      backdrop-filter: blur(6px);
       pointer-events: none;
     }
     #top-left { top: 12px; left: 12px; }
     #top-right { top: 12px; right: 12px; text-align: right; }
-    #bottom-bar {
-      bottom: 12px;
-      left: 50%;
-      transform: translateX(-50%);
-      white-space: nowrap;
-      text-align: center;
-      font-size: 11px;
-    }
     .val { color: #ffffff; font-weight: bold; }
   </style>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
 </head>
 <body>
   <header>
-    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v10.0</strong></div>
+    <div><strong>J.A.R.V.I.S // VISION HUD v11</strong></div>
     <div class="controls">
+      <button id="camBtn">Start kamery</button>
       <button id="micBtn">Mikrofon: OFF</button>
-      <button id="lockZoomBtn">Zoom: UNLOCKED</button>
+      <button id="lockBtn">Zoom: UNLOCKED</button>
       <button id="tilesBtn" class="active">Kafelki: ON</button>
-      <button id="nextTileBtn">Następny kafelek</button>
-      <button id="skeletonBtn" class="active">Szkielet: ON</button>
+      <button id="tileBtn">Następny kafelek</button>
       <button id="resetBtn">Reset (1.0x)</button>
     </div>
   </header>
 
   <div id="stage">
-    <video id="video" playsinline></video>
+    <video id="video" playsinline muted></video>
     <canvas id="canvas" width="960" height="540"></canvas>
 
     <div id="top-left" class="hud-panel">
-      <div>HANDS: <span id="handsCountVal" class="val">0</span></div>
+      <div>CAM: <span id="camState" class="val">INIT</span></div>
+      <div>HANDS: <span id="handsCount" class="val">0</span></div>
       <div>ZOOM: <span id="zoomVal" class="val">1.00x</span></div>
-      <div>LOCK: <span id="lockStateVal" class="val">UNLOCKED</span></div>
-      <div>ACTIVE TILE: <span id="activeTileVal" class="val">#1 OPTICS</span></div>
+      <div>LOCK: <span id="lockVal" class="val">UNLOCKED</span></div>
+      <div>TILE: <span id="tileVal" class="val">#1 OPTICS</span></div>
     </div>
 
     <div id="top-right" class="hud-panel">
-      <div>MIC STATE: <span id="micStateVal" class="val">OFF</span></div>
-      <div>ERR CODE: <span id="errCodeVal" class="val">NONE</span></div>
+      <div>MIC: <span id="micState" class="val">OFF</span></div>
+      <div>ERR: <span id="errVal" class="val">NONE</span></div>
       <div>HEARD: <span id="heardVal" class="val">-</span></div>
-      <div>LAST CMD: <span id="lastCmdVal" class="val">NONE</span></div>
-    </div>
-
-    <div id="bottom-bar" class="hud-panel">
-      Głos: <strong>"zablokuj"</strong> / <strong>"odblokuj"</strong> / <strong>"reset"</strong> / <strong>"kafelek"</strong> / <strong>"ukryj"</strong> / <strong>"pokaż"</strong> &nbsp;|&nbsp;
-      Ręce: <strong>Kciuk+wskazujący</strong> = Zoom, <strong>Góra</strong> = Kafelek, <strong>Pięść</strong> = Lock
+      <div>CMD: <span id="cmdVal" class="val">NONE</span></div>
     </div>
   </div>
 
@@ -144,155 +115,95 @@
     const canvasEl = document.getElementById('canvas');
     const ctx = canvasEl.getContext('2d');
 
-    const handsCountValEl = document.getElementById('handsCountVal');
+    const camStateEl = document.getElementById('camState');
+    const handsCountEl = document.getElementById('handsCount');
     const zoomValEl = document.getElementById('zoomVal');
-    const lockStateValEl = document.getElementById('lockStateVal');
-    const activeTileValEl = document.getElementById('activeTileVal');
-    const micStateValEl = document.getElementById('micStateVal');
-    const errCodeValEl = document.getElementById('errCodeVal');
+    const lockValEl = document.getElementById('lockVal');
+    const tileValEl = document.getElementById('tileVal');
+    const micStateEl = document.getElementById('micState');
+    const errValEl = document.getElementById('errVal');
     const heardValEl = document.getElementById('heardVal');
-    const lastCmdValEl = document.getElementById('lastCmdVal');
+    const cmdValEl = document.getElementById('cmdVal');
 
+    const camBtn = document.getElementById('camBtn');
     const micBtn = document.getElementById('micBtn');
-    const lockZoomBtn = document.getElementById('lockZoomBtn');
+    const lockBtn = document.getElementById('lockBtn');
     const tilesBtn = document.getElementById('tilesBtn');
-    const nextTileBtn = document.getElementById('nextTileBtn');
-    const skeletonBtn = document.getElementById('skeletonBtn');
+    const tileBtn = document.getElementById('tileBtn');
     const resetBtn = document.getElementById('resetBtn');
 
     let zoomLocked = false;
     let showTiles = true;
-    let showSkeleton = true;
-    let activeTileIndex = 0;
-
+    let activeTile = 0;
     let targetZoom = 1.0;
     let currentZoom = 1.0;
-
     let smoothedPinch = null;
-    let switchHoldProgress = 0;
+    let switchHold = 0;
     let switchArmed = true;
+    let lastHandLandmarks = [];
+    let cameraRunning = false;
 
-    let fistHoldProgress = 0;
-    let fistArmed = true;
+    const tiles = ['#1 OPTICS', '#2 SIGNAL', '#3 SYSTEM'];
+    const zoomHist = new Array(32).fill(1.0);
 
-    const zoomHistory = new Array(36).fill(1.0);
-    const waveBars = new Array(18).fill(0.35);
-    const tileNames = ['#1 OPTICS', '#2 SIGNAL', '#3 SYSTEM'];
-
-    function syncZoomLockUI() {
-      lockZoomBtn.textContent = `Zoom: ${zoomLocked ? 'LOCKED' : 'UNLOCKED'}`;
-      lockZoomBtn.classList.toggle('active', zoomLocked);
-      lockStateValEl.textContent = zoomLocked ? 'LOCKED' : 'UNLOCKED';
-    }
-
-    function toggleZoomLock() {
-      zoomLocked = !zoomLocked;
-      syncZoomLockUI();
-    }
-
-    function syncTilesUI() {
+    function updateUI() {
+      lockBtn.textContent = `Zoom: ${zoomLocked ? 'LOCKED' : 'UNLOCKED'}`;
+      lockBtn.classList.toggle('active', zoomLocked);
+      lockValEl.textContent = zoomLocked ? 'LOCKED' : 'UNLOCKED';
       tilesBtn.textContent = `Kafelki: ${showTiles ? 'ON' : 'OFF'}`;
       tilesBtn.classList.toggle('active', showTiles);
-    }
-
-    function updateActiveTileLabel() {
-      activeTileValEl.textContent = tileNames[activeTileIndex];
+      tileValEl.textContent = tiles[activeTile];
     }
 
     function nextTile() {
-      activeTileIndex = (activeTileIndex + 1) % tileNames.length;
-      updateActiveTileLabel();
+      activeTile = (activeTile + 1) % tiles.length;
+      updateUI();
     }
 
-    function resetView() {
+    function resetAll() {
       targetZoom = 1.0;
       smoothedPinch = null;
-      switchHoldProgress = 0;
+      switchHold = 0;
       switchArmed = true;
-      fistHoldProgress = 0;
-      fistArmed = true;
+      updateUI();
     }
 
-    function isFist(lm) {
-      const tips = [8, 12, 16, 20];
-      const pips = [6, 10, 14, 18];
-      let curled = 0;
-      for (let i = 0; i < tips.length; i++) {
-        if (lm[tips[i]].y > lm[pips[i]].y + 0.015) curled++;
-      }
-      return curled >= 4;
-    }
+    lockBtn.addEventListener('click', () => { zoomLocked = !zoomLocked; updateUI(); });
+    tilesBtn.addEventListener('click', () => { showTiles = !showTiles; updateUI(); });
+    tileBtn.addEventListener('click', nextTile);
+    resetBtn.addEventListener('click', resetAll);
 
-    // --- KOMENDY GŁOSOWE (SZYBKIE DOPASOWANIE PL + EN) ---
+    // --- KOMENDY GŁOSOWE ---
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     let recognition = null;
     let micWanted = false;
-    let lastCmdTime = 0;
-    let lastExecutedPhrase = '';
+    let lastCmdAt = 0;
 
-    function triggerVoiceCmd(label, normalizedPhrase, fn) {
+    function runCmd(name, fn) {
       const now = Date.now();
-      if (now - lastCmdTime < 1100 && normalizedPhrase === lastExecutedPhrase) return;
-      if (now - lastCmdTime < 650) return;
-      lastCmdTime = now;
-      lastExecutedPhrase = normalizedPhrase;
-      lastCmdValEl.textContent = label;
+      if (now - lastCmdAt < 700) return;
+      lastCmdAt = now;
+      cmdValEl.textContent = name;
       fn();
     }
 
-    function handleTranscript(rawText) {
-      const text = rawText.toLowerCase().trim();
-      if (!text) return;
-      heardValEl.textContent = text.slice(0, 24);
+    function parseSpeech(raw) {
+      const t = (raw || '').toLowerCase().trim();
+      if (!t) return;
+      heardValEl.textContent = t.slice(0, 22);
 
-      if (text.includes('odblokuj') || text.includes('unlock') || text.includes('puść zoom') || text.includes('pusc zoom')) {
-        triggerVoiceCmd('UNLOCK ZOOM', text, () => {
-          zoomLocked = false;
-          syncZoomLockUI();
-        });
-      } else if (
-        text.includes('zablokuj') ||
-        text.includes('blokuj') ||
-        text.includes('lock') ||
-        text.includes('zamroź') ||
-        text.includes('zamroz')
-      ) {
-        triggerVoiceCmd('LOCK ZOOM', text, () => {
-          zoomLocked = true;
-          syncZoomLockUI();
-        });
-      } else if (
-        text.includes('reset') ||
-        text.includes('wyzeruj') ||
-        text.includes('wróć') ||
-        text.includes('wroc') ||
-        text.includes('normalny')
-      ) {
-        triggerVoiceCmd('RESET ZOOM', text, () => {
-          resetView();
-        });
-      } else if (
-        text.includes('kafelek') ||
-        text.includes('kafelki') ||
-        text.includes('dalej') ||
-        text.includes('następn') ||
-        text.includes('nastepn') ||
-        text.includes('next') ||
-        text.includes('tile')
-      ) {
-        triggerVoiceCmd('NEXT TILE', text, () => {
-          nextTile();
-        });
-      } else if (text.includes('ukryj') || text.includes('wyłącz') || text.includes('wylacz') || text.includes('hide')) {
-        triggerVoiceCmd('TILES OFF', text, () => {
-          showTiles = false;
-          syncTilesUI();
-        });
-      } else if (text.includes('pokaż') || text.includes('pokaz') || text.includes('włącz') || text.includes('wlacz') || text.includes('show')) {
-        triggerVoiceCmd('TILES ON', text, () => {
-          showTiles = true;
-          syncTilesUI();
-        });
+      if (t.includes('odblokuj') || t.includes('unlock')) {
+        runCmd('UNLOCK ZOOM', () => { zoomLocked = false; updateUI(); });
+      } else if (t.includes('zablokuj') || t.includes('blokuj') || t.includes('lock')) {
+        runCmd('LOCK ZOOM', () => { zoomLocked = true; updateUI(); });
+      } else if (t.includes('reset') || t.includes('wyzeruj') || t.includes('wróć') || t.includes('wroc')) {
+        runCmd('RESET ZOOM', resetAll);
+      } else if (t.includes('kafelek') || t.includes('kafelki') || t.includes('dalej') || t.includes('następn') || t.includes('nastepn') || t.includes('next')) {
+        runCmd('NEXT TILE', nextTile);
+      } else if (t.includes('ukryj') || t.includes('wyłącz') || t.includes('wylacz')) {
+        runCmd('TILES OFF', () => { showTiles = false; updateUI(); });
+      } else if (t.includes('pokaż') || t.includes('pokaz') || t.includes('włącz') || t.includes('wlacz')) {
+        runCmd('TILES ON', () => { showTiles = true; updateUI(); });
       }
     }
 
@@ -301,239 +212,185 @@
       recognition.lang = 'pl-PL';
       recognition.continuous = false;
       recognition.interimResults = true;
-
-      recognition.onstart = () => {
-        micStateValEl.textContent = 'STARTED';
-        errCodeValEl.textContent = 'NONE';
-        micBtn.textContent = 'Mikrofon: ON';
-        micBtn.classList.add('active');
+      recognition.onstart = () => { micStateEl.textContent = 'LISTENING'; micBtn.classList.add('active'); micBtn.textContent = 'Mikrofon: ON'; };
+      recognition.onresult = (ev) => {
+        const res = ev.results[ev.results.length - 1];
+        parseSpeech(res[0].transcript);
       };
-
-      recognition.onaudiostart = () => {
-        micStateValEl.textContent = 'AUDIO_IN';
-      };
-
-      recognition.onspeechstart = () => {
-        micStateValEl.textContent = 'SPEECH_IN';
-      };
-
-      recognition.onresult = (event) => {
-        const lastIdx = event.results.length - 1;
-        const res = event.results[lastIdx];
-        const transcript = res[0].transcript;
-        handleTranscript(transcript);
-      };
-
-      recognition.onerror = (e) => {
-        errCodeValEl.textContent = e.error || 'UNKNOWN';
-        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-          micWanted = false;
-          micStateValEl.textContent = 'BLOCKED';
-          micBtn.textContent = 'Mikrofon: OFF';
-          micBtn.classList.remove('active');
-        }
-      };
-
+      recognition.onerror = (e) => { errValEl.textContent = e.error || 'ERR'; };
       recognition.onend = () => {
         if (micWanted) {
-          micStateValEl.textContent = 'RESTARTING';
-          setTimeout(() => {
-            if (micWanted) {
-              try { recognition.start(); } catch (_) {
-                errCodeValEl.textContent = 'START_ERR';
-              }
-            }
-          }, 220);
+          setTimeout(() => { if (micWanted) { try { recognition.start(); } catch (_) {} } }, 250);
         } else {
-          micStateValEl.textContent = 'OFF';
-          micBtn.textContent = 'Mikrofon: OFF';
+          micStateEl.textContent = 'OFF';
           micBtn.classList.remove('active');
+          micBtn.textContent = 'Mikrofon: OFF';
         }
       };
     } else {
-      micStateValEl.textContent = 'UNSUPPORTED';
-      errCodeValEl.textContent = 'NO_API';
-      micBtn.disabled = true;
-      micBtn.textContent = 'Mikrofon: N/A';
+      micStateEl.textContent = 'N/A';
     }
 
     micBtn.addEventListener('click', () => {
       if (!recognition) return;
       micWanted = !micWanted;
       if (micWanted) {
-        micStateValEl.textContent = 'CALLING_START';
-        errCodeValEl.textContent = 'NONE';
-        try { recognition.start(); } catch (_) {
-          errCodeValEl.textContent = 'EXC_START';
-        }
+        micStateEl.textContent = 'STARTING';
+        try { recognition.start(); } catch (_) { errValEl.textContent = 'MIC_ERR'; }
       } else {
         try { recognition.stop(); } catch (_) {}
-        micStateValEl.textContent = 'OFF';
-        micBtn.textContent = 'Mikrofon: OFF';
+        micStateEl.textContent = 'OFF';
         micBtn.classList.remove('active');
+        micBtn.textContent = 'Mikrofon: OFF';
       }
     });
 
-    lockZoomBtn.addEventListener('click', toggleZoomLock);
-
-    tilesBtn.addEventListener('click', () => {
-      showTiles = !showTiles;
-      syncTilesUI();
+    // --- MEDIAPIPE HANDS ---
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+    hands.setOptions({
+      maxNumHands: 2,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.7,
+      minTrackingConfidence: 0.65
     });
 
-    nextTileBtn.addEventListener('click', nextTile);
-
-    skeletonBtn.addEventListener('click', () => {
-      showSkeleton = !showSkeleton;
-      skeletonBtn.textContent = `Szkielet: ${showSkeleton ? 'ON' : 'OFF'}`;
-      skeletonBtn.classList.toggle('active', showSkeleton);
-    });
-
-    resetBtn.addEventListener('click', resetView);
-
-    function getPinchRatio(lm) {
-      const handScale = Math.max(0.06, Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y));
-      const pinchDist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
-      return pinchDist / handScale;
+    function getPinch(lm) {
+      const scale = Math.max(0.06, Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y));
+      const dist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+      return dist / scale;
     }
 
-    function pinchToZoom(ratio) {
-      const minR = 0.25;
-      const maxR = 1.15;
-      const clamped = Math.max(minR, Math.min(maxR, ratio));
-      const norm = (clamped - minR) / (maxR - minR);
+    function pinchToZoom(r) {
+      const norm = Math.max(0, Math.min(1, (r - 0.25) / (1.15 - 0.25)));
       return 1.0 + norm * 1.8;
     }
 
-    function drawTileBox(x, y, w, h, title, isActive) {
-      ctx.save();
-      ctx.fillStyle = isActive ? 'rgba(8, 28, 52, 0.74)' : 'rgba(6, 18, 34, 0.56)';
-      ctx.strokeStyle = isActive ? 'rgba(34, 211, 238, 0.95)' : 'rgba(103, 232, 249, 0.35)';
-      ctx.lineWidth = isActive ? 2.2 : 1.2;
+    hands.onResults((results) => {
+      lastHandLandmarks = results.multiHandLandmarks || [];
+      handsCountEl.textContent = String(lastHandLandmarks.length);
 
-      ctx.beginPath();
-      ctx.roundRect(x, y, w, h, 8);
-      ctx.fill();
-      ctx.stroke();
+      if (lastHandLandmarks.length > 0) {
+        const sorted = [...lastHandLandmarks].sort((a, b) => b[9].y - a[9].y);
+        const zoomHand = sorted[0];
+        const switchHand = sorted.length >= 2 ? sorted[1] : sorted[0];
 
-      ctx.fillStyle = isActive ? '#ffffff' : '#67e8f9';
-      ctx.font = 'bold 11px monospace';
-      ctx.fillText(title, x + 10, y + 17);
+        const rawPinch = getPinch(zoomHand);
+        smoothedPinch = smoothedPinch === null ? rawPinch : smoothedPinch + (rawPinch - smoothedPinch) * 0.25;
+        if (!zoomLocked) {
+          const z = pinchToZoom(smoothedPinch);
+          if (Math.abs(z - targetZoom) > 0.03) targetZoom = z;
+        }
 
-      ctx.strokeStyle = 'rgba(103, 232, 249, 0.22)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x + 10, y + 23);
-      ctx.lineTo(x + w - 10, y + 23);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    function drawFloatingTiles(timeSec) {
-      if (!showTiles) return;
-
-      const floatY1 = Math.sin(timeSec * 1.8) * 3;
-      const floatY2 = Math.cos(timeSec * 1.5) * 3;
-      const floatY3 = Math.sin(timeSec * 1.2 + 1.0) * 3;
-
-      const t1x = 46, t1y = 115 + floatY1, t1w = 195, t1h = 112;
-      drawTileBox(t1x, t1y, t1w, t1h, 'OPTICS // ZOOM GRAPH', activeTileIndex === 0);
-
-      ctx.save();
-      ctx.strokeStyle = '#22d3ee';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      zoomHistory.forEach((zVal, idx) => {
-        const px = t1x + 12 + (idx / (zoomHistory.length - 1)) * (t1w - 24);
-        const norm = Math.min(1, Math.max(0, (zVal - 1.0) / 1.8));
-        const py = t1y + t1h - 14 - norm * (t1h - 46);
-        if (idx === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      });
-      ctx.stroke();
-      ctx.fillStyle = '#bae6fd';
-      ctx.font = '10px monospace';
-      ctx.fillText(`CURRENT: ${currentZoom.toFixed(2)}x`, t1x + 12, t1y + t1h - 6);
-      ctx.restore();
-
-      const t2x = 718, t2y = 115 + floatY2, t2w = 195, t2h = 112;
-      drawTileBox(t2x, t2y, t2w, t2h, 'SIGNAL // PULSE ARRAY', activeTileIndex === 1);
-
-      ctx.save();
-      const barAreaW = t2w - 24;
-      const barStep = barAreaW / waveBars.length;
-      waveBars.forEach((amp, i) => {
-        const bh = Math.max(6, amp * (t2h - 46));
-        const bx = t2x + 12 + i * barStep;
-        const by = t2y + t2h - 14 - bh;
-        ctx.fillStyle = activeTileIndex === 1 ? '#22d3ee' : 'rgba(56, 189, 248, 0.65)';
-        ctx.fillRect(bx, by, Math.max(3, barStep - 2), bh);
-      });
-      ctx.restore();
-
-      const t3x = 46, t3y = 260 + floatY3, t3w = 195, t3h = 98;
-      drawTileBox(t3x, t3y, t3w, t3h, 'SYS // DIAGNOSTICS', activeTileIndex === 2);
-
-      ctx.save();
-      ctx.font = '11px monospace';
-      ctx.fillStyle = '#a5f3fc';
-      ctx.fillText(`ZOOM LOCK   : ${zoomLocked ? 'ON' : 'OFF'}`, t3x + 12, t3y + 42);
-      ctx.fillText(`SWITCH HOLD : ${Math.round(switchHoldProgress * 100)}%`, t3x + 12, t3y + 60);
-      ctx.fillText(`ACTIVE      : ${tileNames[activeTileIndex]}`, t3x + 12, t3y + 78);
-      ctx.restore();
-    }
-
-    function drawHudOverlay(w, h) {
-      ctx.save();
-
-      const zoneY = h * 0.34;
-      ctx.strokeStyle = switchHoldProgress > 0 ? 'rgba(34, 211, 238, 0.55)' : 'rgba(103, 232, 249, 0.14)';
-      ctx.setLineDash([6, 6]);
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(40, zoneY);
-      ctx.lineTo(w - 40, zoneY);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      const holdRatio = Math.max(switchHoldProgress, fistHoldProgress);
-      if (holdRatio > 0) {
-        const barW = 220;
-        const barH = 8;
-        const bx = (w - barW) / 2;
-        const by = 18;
-        ctx.fillStyle = 'rgba(7, 20, 38, 0.85)';
-        ctx.fillRect(bx, by, barW, barH);
-        ctx.fillStyle = '#22d3ee';
-        ctx.fillRect(bx, by, barW * holdRatio, barH);
-        ctx.strokeStyle = 'rgba(103, 232, 249, 0.6)';
-        ctx.strokeRect(bx, by, barW, barH);
+        if (switchHand[9].y < 0.34) {
+          if (switchArmed) {
+            switchHold = Math.min(1, switchHold + 1 / 18);
+            if (switchHold >= 1) {
+              nextTile();
+              switchHold = 0;
+              switchArmed = false;
+            }
+          }
+        } else {
+          switchArmed = true;
+          switchHold = Math.max(0, switchHold - 0.14);
+        }
+      } else {
+        smoothedPinch = null;
+        switchHold = Math.max(0, switchHold - 0.15);
       }
+    });
 
-      ctx.strokeStyle = 'rgba(34, 211, 238, 0.7)';
-      ctx.lineWidth = 2;
-      const pad = 20;
-      const arm = 22;
-
-      const corners = [
-        [pad, pad, 1, 1],
-        [w - pad, pad, -1, 1],
-        [pad, h - pad, 1, -1],
-        [w - pad, h - pad, -1, -1],
-      ];
-      for (const [x, y, dx, dy] of corners) {
-        ctx.beginPath();
-        ctx.moveTo(x + dx * arm, y);
-        ctx.lineTo(x, y);
-        ctx.lineTo(x, y + dy * arm);
-        ctx.stroke();
+    async function startCamera() {
+      camStateEl.textContent = 'ASKING';
+      errValEl.textContent = 'NONE';
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 540 } },
+          audio: false
+        });
+        videoEl.srcObject = stream;
+        await videoEl.play();
+        cameraRunning = true;
+        camStateEl.textContent = 'LIVE';
+      } catch (err) {
+        camStateEl.textContent = 'DENIED/ERR';
+        errValEl.textContent = (err && err.name) ? err.name : 'CAM_ERR';
       }
-      ctx.restore();
     }
 
-    function onResults(results) {
+    camBtn.addEventListener('click', startCamera);
+
+    let busyFrame = false;
+    function renderLoop() {
       const w = canvasEl.width;
       const h = canvasEl.height;
-      const nowSec = performance.now() / 1000;
+      currentZoom += (targetZoom - currentZoom) * 0.14;
+      zoomValEl.textContent = `${currentZoom.toFixed(2)}x`;
+      zoomHist.push(currentZoom);
+      zoomHist.shift();
 
-      currentZoom += (targetZoom - currentZoom) *
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = '#071324';
+      ctx.fillRect(0, 0, w, h);
+
+      if (cameraRunning && videoEl.readyState >= 2) {
+        ctx.save();
+        ctx.translate(w / 2, h / 2);
+        ctx.scale(-currentZoom, currentZoom);
+        ctx.translate(-w / 2, -h / 2);
+        ctx.drawImage(videoEl, 0, 0, w, h);
+
+        lastHandLandmarks.forEach((lm, idx) => {
+          drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: idx === 0 ? '#22d3ee' : '#38bdf8', lineWidth: 2 / currentZoom });
+          drawLandmarks(ctx, lm, { color: '#ffffff', lineWidth: 1 / currentZoom, radius: 3 / currentZoom });
+        });
+        ctx.restore();
+
+        if (!busyFrame) {
+          busyFrame = true;
+          hands.send({ image: videoEl }).finally(() => { busyFrame = false; });
+        }
+      }
+
+      if (showTiles) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(8, 28, 52, 0.72)';
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.85)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(44, 130, 190, 105, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 11px monospace';
+        ctx.fillText('OPTICS // ZOOM', 54, 148);
+        ctx.strokeStyle = '#22d3ee';
+        ctx.beginPath();
+        zoomHist.forEach((zv, i) => {
+          const px = 54 + (i / (zoomHist.length - 1)) * 170;
+          const py = 222 - Math.min(1, Math.max(0, (zv - 1) / 1.8)) * 55;
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        });
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (switchHold > 0) {
+        ctx.save();
+        ctx.fillStyle = '#22d3ee';
+        ctx.fillRect((w - 200) / 2, 16, 200 * switchHold, 8);
+        ctx.restore();
+      }
+
+      requestAnimationFrame(renderLoop);
+    }
+
+    updateUI();
+    startCamera();
+    renderLoop();
+  </script>
+</body>
+</html>
