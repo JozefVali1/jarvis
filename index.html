@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>J.A.R.V.I.S // HUD v12 (Gestures + 3 Tiles)</title>
+  <title>J.A.R.V.I.S // HUD v13 (Interactive Tiles)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -96,14 +96,14 @@
 </head>
 <body>
   <header>
-    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v12.0</strong></div>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v13.0</strong></div>
     <div class="controls">
       <button id="camBtn">Start kamery</button>
-      <button id="lockBtn">Zoom: UNLOCKED</button>
+      <button id="centerBtn">Wyśrodkuj aktywny</button>
       <button id="tilesBtn" class="active">Kafelki: ON</button>
       <button id="tileBtn">Następny kafelek</button>
       <button id="skeletonBtn" class="active">Szkielet: ON</button>
-      <button id="resetBtn">Reset (1.0x)</button>
+      <button id="resetBtn">Reset kafelków</button>
     </div>
   </header>
 
@@ -114,73 +114,81 @@
     <div id="top-left" class="hud-panel">
       <div>CAM: <span id="camState" class="val">INIT</span></div>
       <div>HANDS: <span id="handsCount" class="val">0</span></div>
-      <div>ZOOM: <span id="zoomVal" class="val">1.00x</span></div>
-      <div>LOCK: <span id="lockVal" class="val">UNLOCKED</span></div>
+      <div>CAM ZOOM: <span class="val">1.00x (FIXED)</span></div>
+      <div>TILE STATE: <span id="grabState" class="val">FREE</span></div>
     </div>
 
     <div id="top-right" class="hud-panel">
       <div>ACTIVE TILE: <span id="tileVal" class="val">#1 OPTICS</span></div>
-      <div>SWITCH ZONE: <span id="zoneVal" class="val">OUT</span></div>
-      <div>SWITCH HOLD: <span id="holdVal" class="val">0%</span></div>
+      <div>TILE SCALE: <span id="tileScaleVal" class="val">1.00x</span></div>
+      <div>PINCH DIST: <span id="pinchVal" class="val">0.00</span></div>
     </div>
 
     <div id="bottom-bar" class="hud-panel">
-      <strong>Kciuk + wskazujący</strong> = Zoom &nbsp;|&nbsp;
-      <strong>Trzymaj dłoń w górnej strefie (linia)</strong> = Przełącz kafelek
+      <strong>Zbliż kciuk + wskazujący nad kafelkiem</strong> = Złap i przesuń &nbsp;|&nbsp;
+      <strong>Rozsuń / zsuń te dwa palce</strong> = Powiększ / zmniejsz kafelek
     </div>
   </div>
 
   <script>
+    const W = 960;
+    const H = 540;
+
     const videoEl = document.getElementById('video');
     const canvasEl = document.getElementById('canvas');
     const ctx = canvasEl.getContext('2d');
 
     const camStateEl = document.getElementById('camState');
     const handsCountEl = document.getElementById('handsCount');
-    const zoomValEl = document.getElementById('zoomVal');
-    const lockValEl = document.getElementById('lockVal');
+    const grabStateEl = document.getElementById('grabState');
     const tileValEl = document.getElementById('tileVal');
-    const zoneValEl = document.getElementById('zoneVal');
-    const holdValEl = document.getElementById('holdVal');
+    const tileScaleValEl = document.getElementById('tileScaleVal');
+    const pinchValEl = document.getElementById('pinchVal');
 
     const camBtn = document.getElementById('camBtn');
-    const lockBtn = document.getElementById('lockBtn');
+    const centerBtn = document.getElementById('centerBtn');
     const tilesBtn = document.getElementById('tilesBtn');
     const tileBtn = document.getElementById('tileBtn');
     const skeletonBtn = document.getElementById('skeletonBtn');
     const resetBtn = document.getElementById('resetBtn');
 
-    let zoomLocked = false;
     let showTiles = true;
     let showSkeleton = true;
     let activeTile = 0;
-
-    let targetZoom = 1.0;
-    let currentZoom = 1.0;
-    let smoothedPinch = null;
-
-    let switchHold = 0;     // 0.0 -> 1.0
-    let switchArmed = true;   // po przełączeniu wymaga wyjścia ze strefy
-    let lastHandLandmarks = [];
     let cameraRunning = false;
+    let lastHandLandmarks = [];
 
-    const tiles = ['#1 OPTICS', '#2 SIGNAL', '#3 SYSTEM'];
-    const zoomHist = new Array(36).fill(1.0);
     const waveBars = new Array(18).fill(0.35);
 
-    function updateUI() {
-      lockBtn.textContent = `Zoom: ${zoomLocked ? 'LOCKED' : 'UNLOCKED'}`;
-      lockBtn.classList.toggle('active', zoomLocked);
-      lockValEl.textContent = zoomLocked ? 'LOCKED' : 'UNLOCKED';
+    // 3 kafelki ze środkiem (cx, cy), bazowym wymiarem (bw, bh) oraz skalą (scale)
+    function createInitialTiles() {
+      return [
+        { id: 0, title: 'OPTICS // SENSOR', cx: 145, cy: 175, bw: 195, bh: 112, scale: 1.0, kind: 'optics' },
+        { id: 1, title: 'SIGNAL // ARRAY', cx: 815, cy: 175, bw: 195, bh: 112, scale: 1.0, kind: 'signal' },
+        { id: 2, title: 'SYSTEM // STATUS', cx: 145, cy: 325, bw: 195, bh: 102, scale: 1.0, kind: 'system' },
+      ];
+    }
 
+    let tiles = createInitialTiles();
+    let grabbedTileId = null;
+    let grabOffsetX = 0;
+    let grabOffsetY = 0;
+    let lastTwoFingerSpan = null;
+
+    function getActiveTileObj() {
+      return tiles.find(t => t.id === activeTile) || tiles[0];
+    }
+
+    function updateUI() {
       tilesBtn.textContent = `Kafelki: ${showTiles ? 'ON' : 'OFF'}`;
       tilesBtn.classList.toggle('active', showTiles);
-
       skeletonBtn.textContent = `Szkielet: ${showSkeleton ? 'ON' : 'OFF'}`;
       skeletonBtn.classList.toggle('active', showSkeleton);
 
-      tileValEl.textContent = tiles[activeTile];
-      holdValEl.textContent = `${Math.round(switchHold * 100)}%`;
+      const act = getActiveTileObj();
+      tileValEl.textContent = `#${act.id + 1} ${act.title.split(' ')[0]}`;
+      tileScaleValEl.textContent = `${act.scale.toFixed(2)}x`;
+      grabStateEl.textContent = grabbedTileId !== null ? `GRABBED #${grabbedTileId + 1}` : 'FREE';
     }
 
     function nextTile() {
@@ -188,39 +196,55 @@
       updateUI();
     }
 
-    function resetAll() {
-      targetZoom = 1.0;
-      smoothedPinch = null;
-      switchHold = 0;
-      switchArmed = true;
+    function centerActiveTile() {
+      const act = getActiveTileObj();
+      act.cx = W / 2;
+      act.cy = H / 2;
       updateUI();
     }
 
-    lockBtn.addEventListener('click', () => { zoomLocked = !zoomLocked; updateUI(); });
+    function resetTiles() {
+      tiles = createInitialTiles();
+      grabbedTileId = null;
+      lastTwoFingerSpan = null;
+      updateUI();
+    }
+
+    centerBtn.addEventListener('click', centerActiveTile);
     tilesBtn.addEventListener('click', () => { showTiles = !showTiles; updateUI(); });
     tileBtn.addEventListener('click', nextTile);
     skeletonBtn.addEventListener('click', () => { showSkeleton = !showSkeleton; updateUI(); });
-    resetBtn.addEventListener('click', resetAll);
+    resetBtn.addEventListener('click', resetTiles);
 
     const hands = new Hands({
       locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
     });
     hands.setOptions({
-      maxNumHands: 2,
+      maxNumHands: 1,
       modelComplexity: 1,
       minDetectionConfidence: 0.7,
       minTrackingConfidence: 0.65
     });
 
-    function getPinch(lm) {
-      const scale = Math.max(0.06, Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y));
-      const dist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
-      return dist / scale;
+    // Współrzędne w odbitym lustrzanie canvasie (0..W, 0..H)
+    function landmarkToCanvas(lm) {
+      return {
+        x: (1 - lm.x) * W,
+        y: lm.y * H
+      };
     }
 
-    function pinchToZoom(r) {
-      const norm = Math.max(0, Math.min(1, (r - 0.25) / (1.15 - 0.25)));
-      return 1.0 + norm * 1.8;
+    function findHitTile(px, py) {
+      // Sprawdzamy od najnowszego / aktywnego na wierzchu
+      const ordered = [...tiles].sort((a, b) => (b.id === activeTile ? 1 : 0) - (a.id === activeTile ? 1 : 0));
+      for (const t of ordered) {
+        const hw = (t.bw * t.scale) / 2 + 14;
+        const hh = (t.bh * t.scale) / 2 + 14;
+        if (Math.abs(px - t.cx) <= hw && Math.abs(py - t.cy) <= hh) {
+          return t;
+        }
+      }
+      return null;
     }
 
     hands.onResults((results) => {
@@ -228,48 +252,77 @@
       handsCountEl.textContent = String(lastHandLandmarks.length);
 
       if (lastHandLandmarks.length > 0) {
-        // Niższa dłoń (większe y) steruje zoomem; wyższa dłoń (lub druga) steruje przełączaniem kafelka
-        const sorted = [...lastHandLandmarks].sort((a, b) => b[9].y - a[9].y);
-        const zoomHand = sorted[0];
-        const switchHand = sorted.length >= 2 ? sorted[1] : sorted[0];
+        const lm = lastHandLandmarks[0];
+        const thumb = landmarkToCanvas(lm[4]);
+        const index = landmarkToCanvas(lm[8]);
+        const handScale = Math.max(35, Math.hypot(
+          landmarkToCanvas(lm[0]).x - landmarkToCanvas(lm[9]).x,
+          landmarkToCanvas(lm[0]).y - landmarkToCanvas(lm[9]).y
+        ));
 
-        const rawPinch = getPinch(zoomHand);
-        smoothedPinch = smoothedPinch === null ? rawPinch : smoothedPinch + (rawPinch - smoothedPinch) * 0.25;
-        if (!zoomLocked) {
-          const z = pinchToZoom(smoothedPinch);
-          if (Math.abs(z - targetZoom) > 0.03) targetZoom = z;
-        }
+        const midX = (thumb.x + index.x) / 2;
+        const midY = (thumb.y + index.y) / 2;
 
-        // Górna strefa przełączania: środek dłoni powyżej 34% wysokości kadru (y < 0.34)
-        const inZone = switchHand[9].y < 0.34;
-        zoneValEl.textContent = inZone ? (switchArmed ? 'IN ZONE' : 'RELEASE') : 'OUT';
+        // Znormalizowany rozstaw dwóch palców (kciuk + wskazujący)
+        const rawSpan = Math.hypot(thumb.x - index.x, thumb.y - index.y);
+        const normSpan = rawSpan / handScale;
+        pinchValEl.textContent = normSpan.toFixed(2);
 
-        if (!inZone) {
-          switchArmed = true;
-          switchHold = Math.max(0, switchHold - 0.14);
-        } else if (switchArmed) {
-          switchHold = Math.min(1, switchHold + 1 / 16);
-          if (switchHold >= 1) {
-            nextTile();
-            switchHold = 0;
-            switchArmed = false;
-            zoneValEl.textContent = 'SWITCHED';
+        // Chwyt gdy kciuk i wskazujący są blisko siebie (< 0.42 wielkości dłoni)
+        const isPinched = normSpan < 0.42;
+
+        if (grabbedTileId === null) {
+          if (isPinched) {
+            const hit = findHitTile(midX, midY);
+            if (hit) {
+              grabbedTileId = hit.id;
+              activeTile = hit.id;
+              grabOffsetX = hit.cx - midX;
+              grabOffsetY = hit.cy - midY;
+              lastTwoFingerSpan = normSpan;
+              updateUI();
+            }
+          }
+        } else {
+          const tile = tiles.find(t => t.id === grabbedTileId);
+          if (tile) {
+            // Przesuwanie złapanego kafelka po ekranie
+            const newX = Math.max(90, Math.min(W - 90, midX + grabOffsetX));
+            const newY = Math.max(85, Math.min(H - 85, midY + grabOffsetY));
+            tile.cx += (newX - tile.cx) * 0.35;
+            tile.cy += (newY - tile.cy) * 0.35;
+
+            // Powiększanie/zmniejszanie złapanego kafelka rozsuwaniem/zsuwaniem dwóch palców
+            if (lastTwoFingerSpan !== null) {
+              const deltaSpan = normSpan - lastTwoFingerSpan;
+              if (Math.abs(deltaSpan) > 0.025) {
+                tile.scale = Math.max(0.75, Math.min(2.2, tile.scale + deltaSpan * 0.85));
+              }
+            }
+            lastTwoFingerSpan = normSpan;
+            updateUI();
+          }
+
+          // Puść kafelek, gdy dwa palce wyraźnie się rozewrą (> 0.95) i nie powiększasz już dalej
+          if (normSpan > 1.15) {
+            grabbedTileId = null;
+            lastTwoFingerSpan = null;
+            updateUI();
           }
         }
       } else {
-        smoothedPinch = null;
-        switchHold = Math.max(0, switchHold - 0.15);
-        zoneValEl.textContent = 'OUT';
+        pinchValEl.textContent = '0.00';
+        grabbedTileId = null;
+        lastTwoFingerSpan = null;
+        updateUI();
       }
-
-      holdValEl.textContent = `${Math.round(switchHold * 100)}%`;
     });
 
     async function startCamera() {
       camStateEl.textContent = 'ASKING';
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 540 } },
+          video: { facingMode: 'user', width: { ideal: W }, height: { ideal: H } },
           audio: false
         });
         videoEl.srcObject = stream;
@@ -283,102 +336,100 @@
 
     camBtn.addEventListener('click', startCamera);
 
-    function drawTileBox(x, y, w, h, title, isActive) {
+    function drawSingleTile(t, nowSec) {
+      const isSelected = t.id === activeTile;
+      const isGrabbed = t.id === grabbedTileId;
+
       ctx.save();
-      ctx.fillStyle = isActive ? 'rgba(8, 28, 52, 0.76)' : 'rgba(6, 18, 34, 0.56)';
-      ctx.strokeStyle = isActive ? 'rgba(34, 211, 238, 0.95)' : 'rgba(103, 232, 249, 0.35)';
-      ctx.lineWidth = isActive ? 2.2 : 1.2;
+      ctx.translate(t.cx, t.cy);
+      ctx.scale(t.scale, t.scale);
+
+      const x = -t.bw / 2;
+      const y = -t.bh / 2;
+
+      ctx.fillStyle = isGrabbed
+        ? 'rgba(14, 42, 74, 0.86)'
+        : isSelected
+          ? 'rgba(8, 28, 52, 0.78)'
+          : 'rgba(6, 18, 34, 0.62)';
+      ctx.strokeStyle = isGrabbed
+        ? '#ffffff'
+        : isSelected
+          ? 'rgba(34, 211, 238, 0.95)'
+          : 'rgba(103, 232, 249, 0.35)';
+      ctx.lineWidth = isGrabbed || isSelected ? 2.2 : 1.2;
+
       ctx.beginPath();
-      ctx.roundRect(x, y, w, h, 8);
+      ctx.roundRect(x, y, t.bw, t.bh, 8);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = isActive ? '#ffffff' : '#67e8f9';
+      ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 11px monospace';
-      ctx.fillText(title, x + 10, y + 17);
+      ctx.fillText(t.title, x + 10, y + 17);
+
+      ctx.fillStyle = '#67e8f9';
+      ctx.font = '10px monospace';
+      ctx.fillText(`${t.scale.toFixed(2)}x`, x + t.bw - 42, y + 17);
 
       ctx.strokeStyle = 'rgba(103, 232, 249, 0.22)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x + 10, y + 23);
-      ctx.lineTo(x + w - 10, y + 23);
+      ctx.lineTo(x + t.bw - 10, y + 23);
       ctx.stroke();
-      ctx.restore();
-    }
 
-    function drawTiles(nowSec) {
-      if (!showTiles) return;
+      if (t.kind === 'optics') {
+        ctx.fillStyle = '#a5f3fc';
+        ctx.font = '10px monospace';
+        ctx.fillText('FIXED CAM : 1.00x', x + 10, y + 40);
+        ctx.fillText(`CENTER    : ${Math.round(t.cx)}, ${Math.round(t.cy)}`, x + 10, y + 56);
+        ctx.fillText(isGrabbed ? 'STATUS    : GRABBED' : 'STATUS    : READY', x + 10, y + 72);
+      } else if (t.kind === 'signal') {
+        const barAreaW = t.bw - 24;
+        const barStep = barAreaW / waveBars.length;
+        waveBars.forEach((amp, i) => {
+          const bh = Math.max(6, amp * (t.bh - 44));
+          const bx = x + 12 + i * barStep;
+          const by = y + t.bh - 12 - bh;
+          ctx.fillStyle = isSelected ? '#22d3ee' : 'rgba(56, 189, 248, 0.65)';
+          ctx.fillRect(bx, by, Math.max(3, barStep - 2), bh);
+        });
+      } else {
+        ctx.fillStyle = '#a5f3fc';
+        ctx.font = '10px monospace';
+        ctx.fillText('TWO-FINGER : SCALE TILE', x + 10, y + 40);
+        ctx.fillText('PINCH+MOVE : DRAG TILE', x + 10, y + 56);
+        ctx.fillText(`ACTIVE ID  : #${t.id + 1}`, x + 10, y + 72);
+      }
 
-      const t1x = 46, t1y = 120, t1w = 195, t1h = 110;
-      drawTileBox(t1x, t1y, t1w, t1h, 'OPTICS // ZOOM GRAPH', activeTile === 0);
-      ctx.save();
-      ctx.strokeStyle = '#22d3ee';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      zoomHist.forEach((zVal, idx) => {
-        const px = t1x + 12 + (idx / (zoomHist.length - 1)) * (t1w - 24);
-        const py = t1y + t1h - 14 - Math.min(1, Math.max(0, (zVal - 1.0) / 1.8)) * (t1h - 46);
-        if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      });
-      ctx.stroke();
-      ctx.restore();
-
-      const t2x = 718, t2y = 120, t2w = 195, t2h = 110;
-      drawTileBox(t2x, t2y, t2w, t2h, 'SIGNAL // PULSE ARRAY', activeTile === 1);
-      ctx.save();
-      const barAreaW = t2w - 24;
-      const barStep = barAreaW / waveBars.length;
-      waveBars.forEach((amp, i) => {
-        const bh = Math.max(6, amp * (t2h - 46));
-        const bx = t2x + 12 + i * barStep;
-        const by = t2y + t2h - 14 - bh;
-        ctx.fillStyle = activeTile === 1 ? '#22d3ee' : 'rgba(56, 189, 248, 0.65)';
-        ctx.fillRect(bx, by, Math.max(3, barStep - 2), bh);
-      });
-      ctx.restore();
-
-      const t3x = 46, t3y = 250, t3w = 195, t3h = 98;
-      drawTileBox(t3x, t3y, t3w, t3h, 'SYS // DIAGNOSTICS', activeTile === 2);
-      ctx.save();
-      ctx.font = '11px monospace';
-      ctx.fillStyle = '#a5f3fc';
-      ctx.fillText(`ZOOM LOCK : ${zoomLocked ? 'ON' : 'OFF'}`, t3x + 12, t3y + 42);
-      ctx.fillText(`HOLD      : ${Math.round(switchHold * 100)}%`, t3x + 12, t3y + 60);
-      ctx.fillText(`ACTIVE    : ${tiles[activeTile]}`, t3x + 12, t3y + 78);
       ctx.restore();
     }
 
     let busyFrame = false;
     function renderLoop() {
-      const w = canvasEl.width;
-      const h = canvasEl.height;
       const nowSec = performance.now() / 1000;
-
-      currentZoom += (targetZoom - currentZoom) * 0.14;
-      zoomValEl.textContent = `${currentZoom.toFixed(2)}x`;
-      zoomHist.push(currentZoom);
-      zoomHist.shift();
 
       for (let i = 0; i < waveBars.length; i++) {
         const targetBar = 0.25 + 0.65 * Math.abs(Math.sin(nowSec * 2.2 + i * 0.55));
         waveBars[i] += (targetBar - waveBars[i]) * 0.15;
       }
 
-      ctx.clearRect(0, 0, w, h);
+      ctx.clearRect(0, 0, W, H);
       ctx.fillStyle = '#071324';
-      ctx.fillRect(0, 0, w, h);
+      ctx.fillRect(0, 0, W, H);
 
+      // Stały obraz z kamery bez zoomu (1.0x)
       if (cameraRunning && videoEl.readyState >= 2) {
         ctx.save();
-        ctx.translate(w / 2, h / 2);
-        ctx.scale(-currentZoom, currentZoom);
-        ctx.translate(-w / 2, -h / 2);
-        ctx.drawImage(videoEl, 0, 0, w, h);
+        ctx.translate(W, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(videoEl, 0, 0, W, H);
 
         if (showSkeleton) {
-          lastHandLandmarks.forEach((lm, idx) => {
-            drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: idx === 0 ? '#22d3ee' : '#38bdf8', lineWidth: 2 / currentZoom });
-            drawLandmarks(ctx, lm, { color: '#ffffff', lineWidth: 1 / currentZoom, radius: 3 / currentZoom });
+          lastHandLandmarks.forEach((lm) => {
+            drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: '#22d3ee', lineWidth: 2 });
+            drawLandmarks(ctx, lm, { color: '#ffffff', lineWidth: 1, radius: 3 });
           });
         }
         ctx.restore();
@@ -389,37 +440,26 @@
         }
       }
 
-      // Linia górnej strefy przełączania kafelka
-      const zoneY = h * 0.34;
-      ctx.save();
-      ctx.strokeStyle = switchHold > 0 ? 'rgba(34, 211, 238, 0.75)' : 'rgba(103, 232, 249, 0.22)';
-      ctx.setLineDash([6, 6]);
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(40, zoneY);
-      ctx.lineTo(w - 40, zoneY);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.fillStyle = 'rgba(165, 243, 252, 0.75)';
-      ctx.font = '10px monospace';
-      ctx.fillText('TILE SWITCH ZONE (HOLD ABOVE LINE)', 46, zoneY - 6);
-
-      if (switchHold > 0) {
-        const barW = 220;
-        const barH = 8;
-        const bx = (w - barW) / 2;
-        const by = 16;
-        ctx.fillStyle = 'rgba(7, 20, 38, 0.85)';
-        ctx.fillRect(bx, by, barW, barH);
-        ctx.fillStyle = '#22d3ee';
-        ctx.fillRect(bx, by, barW * switchHold, barH);
-        ctx.strokeStyle = 'rgba(103, 232, 249, 0.7)';
-        ctx.strokeRect(bx, by, barW, barH);
+      // Wskaźnik chwytu między kciukiem a wskazującym
+      if (lastHandLandmarks.length > 0) {
+        const tPt = landmarkToCanvas(lastHandLandmarks[0][4]);
+        const iPt = landmarkToCanvas(lastHandLandmarks[0][8]);
+        ctx.save();
+        ctx.strokeStyle = grabbedTileId !== null ? '#ffffff' : 'rgba(34, 211, 238, 0.65)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(tPt.x, tPt.y);
+        ctx.lineTo(iPt.x, iPt.y);
+        ctx.stroke();
+        ctx.restore();
       }
-      ctx.restore();
 
-      drawTiles(nowSec);
+      if (showTiles) {
+        // Najpierw nieaktywne, na wierzchu aktywny / złapany
+        const toDraw = [...tiles].sort((a, b) => (a.id === activeTile ? 1 : 0) - (b.id === activeTile ? 1 : 0));
+        toDraw.forEach(t => drawSingleTile(t, nowSec));
+      }
+
       requestAnimationFrame(renderLoop);
     }
 
