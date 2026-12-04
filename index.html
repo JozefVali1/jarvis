@@ -2,11 +2,11 @@
 <html lang="pl">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>J.A.R.V.I.S // HUD v19 (Scroll + Auto-Fit + AI Memory)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>J.A.R.V.I.S // HUD v19.1 (Reliable Scroll + AI)</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-touch-callout: none; -webkit-user-select: none; }
+    html, body {
       background: #050a12;
       color: #67e8f9;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -48,6 +48,7 @@
       font-family: inherit;
       font-size: 12px;
       cursor: pointer;
+      touch-action: manipulation;
     }
     button.active {
       background: rgba(34, 211, 238, 0.32);
@@ -77,12 +78,14 @@
       font-family: inherit;
       font-size: 12px;
       outline: none;
+      -webkit-user-select: text;
+      user-select: text;
     }
     input::placeholder { color: rgba(103, 232, 249, 0.45); }
     input:focus { border-color: #22d3ee; }
     #webhookInput { width: 290px; display: none; }
     #webhookInput.visible { display: inline-block; }
-    #promptInput { flex: 1; min-width: 200px; }
+    #promptInput { flex: 1; min-width: 180px; }
     #stage {
       position: relative;
       flex: 1;
@@ -128,7 +131,7 @@
 </head>
 <body>
   <header>
-    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // HUD v19.0 (Scroll + AI)</strong></div>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // HUD v19.1 (Scroll + AI)</strong></div>
     <div class="controls">
       <button id="camBtn">Start kamery</button>
       <button id="centerBtn">Wyśrodkuj aktywny</button>
@@ -144,6 +147,8 @@
     <input id="webhookInput" type="url" placeholder="https://twoj-worker.workers.dev" />
     <input id="promptInput" type="text" placeholder="Kontynuuj wątek w aktywnym kafelku..." />
     <button id="askBtn" type="submit" class="active">Wyślij do kafelka</button>
+    <button id="scrollUpBtn" type="button" title="Przewiń tekst w górę">▲</button>
+    <button id="scrollDownBtn" type="button" title="Przewiń tekst w dół">▼</button>
     <button id="clearMemBtn" type="button" title="Wyczyść pamięć rozmowy w aktywnym kafelku">Wyczyść wątek</button>
   </form>
 
@@ -166,13 +171,17 @@
     </div>
 
     <div id="bottom-bar" class="hud-panel">
-      <strong>1. ręka</strong> = Złap i przesuń &nbsp;|&nbsp;
-      <strong>2. ręka</strong> = Skala &nbsp;|&nbsp;
-      <strong>Palec góra–dół</strong> = Przewiń tekst w kafelku
+      <strong>Dłonie</strong> = Chwyt (1.) i skala (2.) &nbsp;|&nbsp;
+      <strong>Palec góra–dół w kafelku lub ▲/▼</strong> = Przewijanie tekstu
     </div>
   </div>
 
   <script>
+    // Blokada domyślnego pinch-zoom w Safari na iPadzie
+    ['gesturestart', 'gesturechange', 'gestureend'].forEach(evt => {
+      document.addEventListener(evt, e => e.preventDefault(), { passive: false });
+    });
+
     const W = 960;
     const H = 540;
     const DEFAULT_WORKER_URL = 'https://jarvis-hub-proxy.valijozek.workers.dev';
@@ -203,6 +212,8 @@
     const webhookInput = document.getElementById('webhookInput');
     const promptInput = document.getElementById('promptInput');
     const askBtn = document.getElementById('askBtn');
+    const scrollUpBtn = document.getElementById('scrollUpBtn');
+    const scrollDownBtn = document.getElementById('scrollDownBtn');
     const clearMemBtn = document.getElementById('clearMemBtn');
 
     const savedUrl = localStorage.getItem(STORAGE_KEY);
@@ -231,7 +242,7 @@
       return [
         { id: 0, title: 'OPTICS // SENSOR', cx: 155, cy: 175, bw: 225, bh: 132, targetScale: 1.0, scale: 1.0, kind: 'optics', aiTitle: null, aiBody: null, history: [], scrollY: 0, maxScrollY: 0 },
         { id: 1, title: 'SIGNAL // ARRAY', cx: 805, cy: 175, bw: 225, bh: 132, targetScale: 1.0, scale: 1.0, kind: 'signal', aiTitle: null, aiBody: null, history: [], scrollY: 0, maxScrollY: 0 },
-        { id: 2, title: 'AI // ASSISTANT', cx: 155, cy: 335, bw: 225, bh: 132, targetScale: 1.0, scale: 1.0, kind: 'system', aiTitle: 'AI // SCROLL READY', aiBody: 'Przeciągnij palcem góra–dół\npo ekranie, aby przewijać\ndłuższy tekst w aktywnym\nkafelku.', history: [], scrollY: 0, maxScrollY: 0 },
+        { id: 2, title: 'AI // ASSISTANT', cx: 155, cy: 335, bw: 225, bh: 132, targetScale: 1.0, scale: 1.0, kind: 'system', aiTitle: 'AI // SCROLL READY', aiBody: 'Przeciągnij palcem góra–dół\npo aktywnym kafelku lub użyj\nprzycisków ▲ / ▼ na pasku,\naby przewinąć dłuższy tekst.', history: [], scrollY: 0, maxScrollY: 0 },
       ];
     }
 
@@ -244,6 +255,15 @@
     function getActiveTileObj() {
       return tiles.find(t => t.id === activeTile) || tiles[0];
     }
+
+    function scrollActiveTileBy(delta) {
+      const tile = getActiveTileObj();
+      if (!tile) return;
+      tile.scrollY = Math.max(0, Math.min(tile.maxScrollY || 0, (tile.scrollY || 0) + delta));
+    }
+
+    scrollUpBtn.addEventListener('click', () => scrollActiveTileBy(-24));
+    scrollDownBtn.addEventListener('click', () => scrollActiveTileBy(24));
 
     function updateUI() {
       tilesBtn.textContent = `Kafelki: ${showTiles ? 'ON' : 'OFF'}`;
@@ -295,9 +315,11 @@
     skeletonBtn.addEventListener('click', () => { showSkeleton = !showSkeleton; updateUI(); });
     resetBtn.addEventListener('click', resetTiles);
 
-    // --- PRZEWIJANIE TEKSTU PALCEM GÓRA–DÓŁ NA IPADZIE ---
+    // --- PRZEWIJANIE TEKSTU PALCEM W PIONIE PO KAFELKU ---
     let touchLastY = null;
+    let touchStartY = null;
     let touchTargetTile = null;
+    let scrollCommitted = false;
 
     function clientPointToCanvas(clientX, clientY) {
       const rect = canvasEl.getBoundingClientRect();
@@ -308,39 +330,64 @@
       };
     }
 
+    function findExactTileAt(px, py) {
+      const ordered = [...tiles].sort((a, b) => (b.id === activeTile ? 1 : 0) - (a.id === activeTile ? 1 : 0));
+      for (const t of ordered) {
+        const hw = (t.bw * t.scale) / 2;
+        const hh = (t.bh * t.scale) / 2;
+        if (Math.abs(px - t.cx) <= hw && Math.abs(py - t.cy) <= hh) {
+          return t;
+        }
+      }
+      return null;
+    }
+
     canvasEl.addEventListener('touchstart', (e) => {
       if (e.touches.length !== 1) return;
       const tPt = e.touches[0];
       const pt = clientPointToCanvas(tPt.clientX, tPt.clientY);
-      touchLastY = tPt.clientY;
+      const hit = findExactTileAt(pt.x, pt.y);
 
-      // Jeśli dotkniesz konkretnego kafelka, ustaw go jako aktywny do przewijania
-      const hit = findHitTile(pt.x, pt.y);
       if (hit) {
+        e.preventDefault();
         activeTile = hit.id;
         touchTargetTile = hit;
+        touchStartY = tPt.clientY;
+        touchLastY = tPt.clientY;
+        scrollCommitted = false;
         updateUI();
       } else {
-        touchTargetTile = getActiveTileObj();
+        touchTargetTile = null;
+        touchStartY = null;
+        touchLastY = null;
       }
-    }, { passive: true });
+    }, { passive: false });
 
     canvasEl.addEventListener('touchmove', (e) => {
-      if (e.touches.length !== 1 || touchLastY === null) return;
+      if (e.touches.length !== 1 || !touchTargetTile || touchLastY === null || touchStartY === null) return;
       const tPt = e.touches[0];
+      const totalDy = Math.abs(tPt.clientY - touchStartY);
+
+      if (!scrollCommitted && totalDy < 8) return;
+      scrollCommitted = true;
+      e.preventDefault();
+
       const dy = tPt.clientY - touchLastY;
       touchLastY = tPt.clientY;
 
-      const tile = touchTargetTile || getActiveTileObj();
-      if (tile && tile.maxScrollY > 0) {
-        // Przesunięcie palca w górę (dy < 0) przewija tekst w dół (scrollY rośnie)
-        tile.scrollY = Math.max(0, Math.min(tile.maxScrollY, tile.scrollY - dy * 1.4));
+      if (touchTargetTile.maxScrollY > 0) {
+        touchTargetTile.scrollY = Math.max(
+          0,
+          Math.min(touchTargetTile.maxScrollY, touchTargetTile.scrollY - dy * 1.5)
+        );
       }
-    }, { passive: true });
+    }, { passive: false });
 
     canvasEl.addEventListener('touchend', () => {
       touchLastY = null;
+      touchStartY = null;
       touchTargetTile = null;
+      scrollCommitted = false;
     }, { passive: true });
 
     // --- KOMUNIKACJA Z WORKEREM ---
@@ -562,7 +609,6 @@
 
     camBtn.addEventListener('click', startCamera);
 
-    // Łamanie tekstu z auto-dopasowaniem czcionki i przewijaniem w pionie
     function buildWrappedLines(text, maxWidth, fontPx) {
       ctx.save();
       ctx.font = `${fontPx}px monospace`;
@@ -589,7 +635,6 @@
     }
 
     function drawScrollableText(tile, text, x, y, maxWidth, areaHeight) {
-      // Jeśli tekst jest bardzo długi, lekko zmniejszamy bazową czcionkę (z 10.5px do 8.5px)
       let fontPx = 10.5;
       let lineHeight = 13.5;
       let lines = buildWrappedLines(text, maxWidth, fontPx);
@@ -626,7 +671,6 @@
 
       ctx.restore();
 
-      // Pasek przewijania z prawej strony, jeśli tekst nie mieści się w całości
       if (tile.maxScrollY > 0) {
         const trackX = x + maxWidth + 4;
         const trackY = y;
