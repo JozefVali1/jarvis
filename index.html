@@ -1,100 +1,669 @@
-export default {
-  async fetch(request, env) {
-    const corsHeaders = {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
-    };
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>J.A.R.V.I.S // HUD v18 (Tile Memory + AI)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #050a12;
+      color: #67e8f9;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 14px;
+      border-bottom: 1px solid rgba(103, 232, 249, 0.25);
+      background: rgba(8, 18, 34, 0.94);
+      z-index: 10;
+      font-size: 13px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .status-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #22d3ee;
+      margin-right: 8px;
+      box-shadow: 0 0 8px #22d3ee;
+    }
+    .controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    button {
+      background: rgba(34, 211, 238, 0.14);
+      color: #67e8f9;
+      border: 1px solid rgba(34, 211, 238, 0.45);
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button.active {
+      background: rgba(34, 211, 238, 0.32);
+      color: #ffffff;
+      border-color: #22d3ee;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    #llm-bar {
+      display: flex;
+      gap: 8px;
+      padding: 7px 14px;
+      background: rgba(6, 15, 28, 0.92);
+      border-bottom: 1px solid rgba(103, 232, 249, 0.2);
+      align-items: center;
+      flex-wrap: wrap;
+      z-index: 10;
+    }
+    input {
+      background: rgba(10, 26, 48, 0.9);
+      color: #ffffff;
+      border: 1px solid rgba(103, 232, 249, 0.4);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-family: inherit;
+      font-size: 12px;
+      outline: none;
+    }
+    input::placeholder { color: rgba(103, 232, 249, 0.45); }
+    input:focus { border-color: #22d3ee; }
+    #webhookInput { width: 290px; display: none; }
+    #webhookInput.visible { display: inline-block; }
+    #promptInput { flex: 1; min-width: 200px; }
+    #stage {
+      position: relative;
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      background: radial-gradient(circle at center, #0c1f38 0%, #040810 80%);
+    }
+    video { display: none; }
+    canvas {
+      max-width: 100%;
+      max-height: 100%;
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      border-radius: 8px;
+    }
+    .hud-panel {
+      position: absolute;
+      background: rgba(7, 20, 38, 0.78);
+      border: 1px solid rgba(103, 232, 249, 0.35);
+      border-radius: 8px;
+      padding: 8px 11px;
+      font-size: 11px;
+      line-height: 1.45;
+      pointer-events: none;
+    }
+    #top-left { top: 10px; left: 10px; }
+    #top-right { top: 10px; right: 10px; text-align: right; }
+    #bottom-bar {
+      bottom: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      white-space: nowrap;
+      text-align: center;
+      font-size: 11px;
+    }
+    .val { color: #ffffff; font-weight: bold; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+  <header>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // HUD v18.0 (AI + Memory)</strong></div>
+    <div class="controls">
+      <button id="camBtn">Start kamery</button>
+      <button id="centerBtn">Wyśrodkuj aktywny</button>
+      <button id="tilesBtn" class="active">Kafelki: ON</button>
+      <button id="tileBtn">Następny kafelek</button>
+      <button id="skeletonBtn" class="active">Szkielet: ON</button>
+      <button id="resetBtn">Reset kafelków</button>
+    </div>
+  </header>
 
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders });
+  <form id="llm-bar">
+    <button id="toggleUrlBtn" type="button" title="Pokaż / ukryj adres Workera">URL</button>
+    <input id="webhookInput" type="url" placeholder="https://twoj-worker.workers.dev" />
+    <input id="promptInput" type="text" placeholder="Kontynuuj wątek w aktywnym kafelku..." />
+    <button id="askBtn" type="submit" class="active">Wyślij do kafelka</button>
+    <button id="clearMemBtn" type="button" title="Wyczyść pamięć rozmowy w aktywnym kafelku">Wyczyść wątek</button>
+  </form>
+
+  <div id="stage">
+    <video id="video" playsinline muted></video>
+    <canvas id="canvas" width="960" height="540"></canvas>
+
+    <div id="top-left" class="hud-panel">
+      <div>CAM: <span id="camState" class="val">INIT</span></div>
+      <div>HANDS: <span id="handsCount" class="val">0</span></div>
+      <div>TILE STATE: <span id="grabState" class="val">FREE</span></div>
+      <div>SCALE MODE: <span id="scaleModeVal" class="val">WAITING</span></div>
+    </div>
+
+    <div id="top-right" class="hud-panel">
+      <div>ACTIVE TILE: <span id="tileVal" class="val">#1 OPTICS</span></div>
+      <div>TILE SCALE: <span id="tileScaleVal" class="val">1.00x</span></div>
+      <div>MEM: <span id="memCountVal" class="val">0 msg</span></div>
+      <div>AI STATUS: <span id="aiStatusVal" class="val">READY</span></div>
+    </div>
+
+    <div id="bottom-bar" class="hud-panel">
+      <strong>1. ręka</strong> = Złap i przesuń &nbsp;|&nbsp;
+      <strong>2. ręka</strong> = Skala kafelka &nbsp;|&nbsp;
+      <strong>Każdy kafelek</strong> pamięta swój własny wątek rozmowy
+    </div>
+  </div>
+
+  <script>
+    const W = 960;
+    const H = 540;
+    const DEFAULT_WORKER_URL = 'https://jarvis-hub-proxy.valijozek.workers.dev';
+    const STORAGE_KEY = 'jarvis_worker_url_v2';
+
+    const videoEl = document.getElementById('video');
+    const canvasEl = document.getElementById('canvas');
+    const ctx = canvasEl.getContext('2d');
+
+    const camStateEl = document.getElementById('camState');
+    const handsCountEl = document.getElementById('handsCount');
+    const grabStateEl = document.getElementById('grabState');
+    const scaleModeValEl = document.getElementById('scaleModeVal');
+    const tileValEl = document.getElementById('tileVal');
+    const tileScaleValEl = document.getElementById('tileScaleVal');
+    const memCountValEl = document.getElementById('memCountVal');
+    const aiStatusValEl = document.getElementById('aiStatusVal');
+
+    const camBtn = document.getElementById('camBtn');
+    const centerBtn = document.getElementById('centerBtn');
+    const tilesBtn = document.getElementById('tilesBtn');
+    const tileBtn = document.getElementById('tileBtn');
+    const skeletonBtn = document.getElementById('skeletonBtn');
+    const resetBtn = document.getElementById('resetBtn');
+
+    const llmBar = document.getElementById('llm-bar');
+    const toggleUrlBtn = document.getElementById('toggleUrlBtn');
+    const webhookInput = document.getElementById('webhookInput');
+    const promptInput = document.getElementById('promptInput');
+    const askBtn = document.getElementById('askBtn');
+    const clearMemBtn = document.getElementById('clearMemBtn');
+
+    const savedUrl = localStorage.getItem(STORAGE_KEY);
+    webhookInput.value = savedUrl && savedUrl.trim() ? savedUrl.trim() : DEFAULT_WORKER_URL;
+
+    toggleUrlBtn.addEventListener('click', () => {
+      webhookInput.classList.toggle('visible');
+      toggleUrlBtn.classList.toggle('active', webhookInput.classList.contains('visible'));
+    });
+
+    webhookInput.addEventListener('change', () => {
+      const clean = webhookInput.value.trim() || DEFAULT_WORKER_URL;
+      webhookInput.value = clean;
+      localStorage.setItem(STORAGE_KEY, clean);
+    });
+
+    let showTiles = true;
+    let showSkeleton = true;
+    let activeTile = 0;
+    let cameraRunning = false;
+    let lastHandLandmarks = [];
+
+    const waveBars = new Array(18).fill(0.35);
+
+    function createInitialTiles() {
+      return [
+        { id: 0, title: 'OPTICS // SENSOR', cx: 150, cy: 175, bw: 215, bh: 122, targetScale: 1.0, scale: 1.0, kind: 'optics', aiTitle: null, aiBody: null, history: [] },
+        { id: 1, title: 'SIGNAL // ARRAY', cx: 810, cy: 175, bw: 215, bh: 122, targetScale: 1.0, scale: 1.0, kind: 'signal', aiTitle: null, aiBody: null, history: [] },
+        { id: 2, title: 'AI // ASSISTANT', cx: 150, cy: 330, bw: 215, bh: 122, targetScale: 1.0, scale: 1.0, kind: 'system', aiTitle: 'AI // MEMORY ON', aiBody: 'Wpisz pytanie u góry,\na kolejne wiadomości będą\npamiętać kontekst kafelka.', history: [] },
+      ];
     }
 
-    if (request.method !== "POST") {
-      return new Response(JSON.stringify({ error: "Use POST" }), {
-        status: 405,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+    let tiles = createInitialTiles();
+    let grabbedTileId = null;
+    let grabOffsetX = 0;
+    let grabOffsetY = 0;
+    let smoothedScaleSpan = null;
+
+    function getActiveTileObj() {
+      return tiles.find(t => t.id === activeTile) || tiles[0];
     }
 
-    try {
-      const { prompt, tileId, history } = await request.json();
-      if (!prompt || !String(prompt).trim()) {
-        return new Response(JSON.stringify({ error: "Missing prompt" }), {
-          status: 400,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
+    function updateUI() {
+      tilesBtn.textContent = `Kafelki: ${showTiles ? 'ON' : 'OFF'}`;
+      tilesBtn.classList.toggle('active', showTiles);
+      skeletonBtn.textContent = `Szkielet: ${showSkeleton ? 'ON' : 'OFF'}`;
+      skeletonBtn.classList.toggle('active', showSkeleton);
+
+      const act = getActiveTileObj();
+      const label = act.aiTitle || act.title;
+      tileValEl.textContent = `#${act.id + 1} ${label.split(' ')[0]}`;
+      tileScaleValEl.textContent = `${act.scale.toFixed(2)}x`;
+      memCountValEl.textContent = `${act.history.length} msg`;
+      grabStateEl.textContent = grabbedTileId !== null ? `GRABBED #${grabbedTileId + 1}` : 'FREE';
+    }
+
+    function nextTile() {
+      activeTile = (activeTile + 1) % tiles.length;
+      updateUI();
+    }
+
+    function centerActiveTile() {
+      const act = getActiveTileObj();
+      act.cx = W / 2;
+      act.cy = H / 2;
+      updateUI();
+    }
+
+    function resetTiles() {
+      tiles = createInitialTiles();
+      grabbedTileId = null;
+      smoothedScaleSpan = null;
+      aiStatusValEl.textContent = 'READY';
+      updateUI();
+    }
+
+    clearMemBtn.addEventListener('click', () => {
+      const act = getActiveTileObj();
+      act.history = [];
+      act.aiTitle = `AI // TILE #${act.id + 1}`;
+      act.aiBody = 'Pamięć tego kafelka\nzostała wyczyszczona.';
+      aiStatusValEl.textContent = 'CLEARED';
+      updateUI();
+    });
+
+    centerBtn.addEventListener('click', centerActiveTile);
+    tilesBtn.addEventListener('click', () => { showTiles = !showTiles; updateUI(); });
+    tileBtn.addEventListener('click', nextTile);
+    skeletonBtn.addEventListener('click', () => { showSkeleton = !showSkeleton; updateUI(); });
+    resetBtn.addEventListener('click', resetTiles);
+
+    async function askJarvis(promptText) {
+      const workerUrl = (webhookInput.value.trim() || DEFAULT_WORKER_URL);
+      localStorage.setItem(STORAGE_KEY, workerUrl);
+
+      const tile = getActiveTileObj();
+      askBtn.disabled = true;
+      aiStatusValEl.textContent = 'THINKING...';
+      tile.aiTitle = `JARVIS // TILE #${tile.id + 1}`;
+      tile.aiBody = 'Przetwarzanie zapytania...';
+      updateUI();
+
+      try {
+        const response = await fetch(workerUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt: promptText,
+            tileId: tile.id,
+            history: tile.history
+          })
         });
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+        const replyText = String(data.reply || 'Brak odpowiedzi.');
+
+        // Zapisujemy parę tura -> odpowiedź w pamięci konkretnego kafelka (maks. 8 wpisów = 4 wymiany)
+        tile.history.push({ role: 'user', text: promptText });
+        tile.history.push({ role: 'model', text: replyText });
+        if (tile.history.length > 8) {
+          tile.history = tile.history.slice(-8);
+        }
+
+        tile.aiTitle = (data.title || `JARVIS // TILE #${tile.id + 1}`).slice(0, 26);
+        tile.aiBody = replyText;
+        aiStatusValEl.textContent = 'OK';
+      } catch (err) {
+        tile.aiTitle = 'CONN // ERROR';
+        tile.aiBody = `Błąd: ${err.message || 'nieznany'}\nSprawdź URL Workera.`;
+        aiStatusValEl.textContent = 'ERR';
+      } finally {
+        askBtn.disabled = false;
+        updateUI();
+      }
+    }
+
+    llmBar.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const q = promptInput.value.trim();
+      if (!q) return;
+      promptInput.value = '';
+      askJarvis(q);
+    });
+
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+    hands.setOptions({
+      maxNumHands: 2,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.65,
+      minTrackingConfidence: 0.6
+    });
+
+    function landmarkToCanvas(lm) {
+      return {
+        x: (1 - lm.x) * W,
+        y: lm.y * H
+      };
+    }
+
+    function analyzeHand(lm) {
+      const thumb = landmarkToCanvas(lm[4]);
+      const index = landmarkToCanvas(lm[8]);
+      const wrist = landmarkToCanvas(lm[0]);
+      const middleBase = landmarkToCanvas(lm[9]);
+      const handScale = Math.max(38, Math.hypot(wrist.x - middleBase.x, wrist.y - middleBase.y));
+      const span = Math.hypot(thumb.x - index.x, thumb.y - index.y) / handScale;
+      return {
+        thumb,
+        index,
+        midX: (thumb.x + index.x) / 2,
+        midY: (thumb.y + index.y) / 2,
+        span
+      };
+    }
+
+    function spanToTileScale(span) {
+      const minS = 0.34;
+      const maxS = 1.15;
+      if (span <= minS) return 1.0;
+      const norm = Math.min(1, (span - minS) / (maxS - minS));
+      return 1.0 + norm * 1.25;
+    }
+
+    function findHitTile(px, py) {
+      const ordered = [...tiles].sort((a, b) => (b.id === activeTile ? 1 : 0) - (a.id === activeTile ? 1 : 0));
+      for (const t of ordered) {
+        const hw = (t.bw * t.scale) / 2 + 18;
+        const hh = (t.bh * t.scale) / 2 + 18;
+        if (Math.abs(px - t.cx) <= hw && Math.abs(py - t.cy) <= hh) {
+          return t;
+        }
+      }
+      return null;
+    }
+
+    hands.onResults((results) => {
+      lastHandLandmarks = results.multiHandLandmarks || [];
+      handsCountEl.textContent = String(lastHandLandmarks.length);
+
+      if (lastHandLandmarks.length === 0) {
+        grabbedTileId = null;
+        smoothedScaleSpan = null;
+        scaleModeValEl.textContent = 'NO HANDS';
+        updateUI();
+        return;
       }
 
-      const apiKey = env.GEMINI_API_KEY;
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`;
+      const analyzed = lastHandLandmarks.map(analyzeHand);
+      let grabHand = null;
+      let scaleHand = null;
 
-      // Budujemy historię rozmowy dla Gemini (ostatnie 6 wpisów z bezpiecznym obcięciem długości)
-      const safeHistory = Array.isArray(history) ? history.slice(-6) : [];
-      const contents = [];
-
-      for (const item of safeHistory) {
-        if (!item || !item.text) continue;
-        const role = item.role === "model" ? "model" : "user";
-        contents.push({
-          role,
-          parts: [{ text: String(item.text).slice(0, 500) }]
-        });
-      }
-
-      // Dokładamy bieżące pytanie użytkownika na koniec
-      contents.push({
-        role: "user",
-        parts: [{ text: String(prompt).slice(0, 600) }]
-      });
-
-      const geminiRes = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{
-              text: "Jesteś J.A.R.V.I.S. w interfejsie HUD na iPadzie. Pamiętasz kontekst bieżącej rozmowy w tym kafelku. Odpowiadaj po polsku, bardzo zwięźle (maks. 3-4 krótkie linijki), bez długich wstępów, żeby tekst zmieścił się na kafelku ekranowym."
-            }]
-          },
-          contents,
-          generationConfig: {
-            temperature: 0.45,
-            maxOutputTokens: 200
+      if (grabbedTileId !== null) {
+        const tile = tiles.find(t => t.id === grabbedTileId);
+        if (tile && analyzed.length >= 2) {
+          const d0 = Math.hypot(analyzed[0].midX - tile.cx, analyzed[0].midY - tile.cy);
+          const d1 = Math.hypot(analyzed[1].midX - tile.cx, analyzed[1].midY - tile.cy);
+          if (d0 <= d1) {
+            grabHand = analyzed[0];
+            scaleHand = analyzed[1];
+          } else {
+            grabHand = analyzed[1];
+            scaleHand = analyzed[0];
           }
-        })
-      });
+        } else {
+          grabHand = analyzed[0];
+          scaleHand = analyzed[1] || null;
+        }
+      } else {
+        for (let i = 0; i < analyzed.length; i++) {
+          if (analyzed[i].span < 0.45) {
+            const hit = findHitTile(analyzed[i].midX, analyzed[i].midY);
+            if (hit) {
+              grabHand = analyzed[i];
+              scaleHand = analyzed.find((_, idx) => idx !== i) || null;
+              grabbedTileId = hit.id;
+              activeTile = hit.id;
+              grabOffsetX = hit.cx - grabHand.midX;
+              grabOffsetY = hit.cy - grabHand.midY;
+              break;
+            }
+          }
+        }
+        if (!grabHand) {
+          grabHand = analyzed[0];
+          scaleHand = analyzed[1] || null;
+        }
+      }
 
-      const data = await geminiRes.json();
-      if (!geminiRes.ok) {
-        return new Response(JSON.stringify({
-          title: "LLM // LIMIT/ERR",
-          reply: data?.error?.message || `Gemini HTTP ${geminiRes.status}`
-        }), {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
+      if (grabbedTileId !== null) {
+        if (grabHand.span > 0.65) {
+          grabbedTileId = null;
+          smoothedScaleSpan = null;
+          scaleModeValEl.textContent = 'RELEASED';
+          updateUI();
+          return;
+        }
+
+        const tile = tiles.find(t => t.id === grabbedTileId);
+        if (tile) {
+          const newX = Math.max(95, Math.min(W - 95, grabHand.midX + grabOffsetX));
+          const newY = Math.max(85, Math.min(H - 85, grabHand.midY + grabOffsetY));
+          tile.cx += (newX - tile.cx) * 0.35;
+          tile.cy += (newY - tile.cy) * 0.35;
+
+          if (scaleHand) {
+            smoothedScaleSpan = smoothedScaleSpan === null
+              ? scaleHand.span
+              : smoothedScaleSpan + (scaleHand.span - smoothedScaleSpan) * 0.28;
+            tile.targetScale = spanToTileScale(smoothedScaleSpan);
+            scaleModeValEl.textContent = '2ND HAND ACTIVE';
+          } else {
+            scaleModeValEl.textContent = 'SHOW 2ND HAND';
+          }
+        }
+      } else {
+        smoothedScaleSpan = null;
+        scaleModeValEl.textContent = 'PINCH TILE TO GRAB';
+      }
+
+      updateUI();
+    });
+
+    async function startCamera() {
+      camStateEl.textContent = 'ASKING';
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: W }, height: { ideal: H } },
+          audio: false
+        });
+        videoEl.srcObject = stream;
+        await videoEl.play();
+        cameraRunning = true;
+        camStateEl.textContent = 'LIVE';
+      } catch (err) {
+        camStateEl.textContent = (err && err.name) ? err.name : 'ERR';
+      }
+    }
+
+    camBtn.addEventListener('click', startCamera);
+
+    function drawWrappedText(text, x, y, maxWidth, lineHeight, maxLines) {
+      const paragraphs = String(text).split('\n');
+      const lines = [];
+
+      for (const para of paragraphs) {
+        const words = para.split(/\s+/);
+        let current = '';
+        for (const w of words) {
+          if (!w) continue;
+          const test = current ? `${current} ${w}` : w;
+          if (ctx.measureText(test).width <= maxWidth) {
+            current = test;
+          } else {
+            if (current) lines.push(current);
+            current = w;
+          }
+        }
+        if (current) lines.push(current);
+      }
+
+      lines.slice(0, maxLines).forEach((line, idx) => {
+        ctx.fillText(line, x, y + idx * lineHeight);
+      });
+    }
+
+    function drawSingleTile(t, nowSec) {
+      t.scale += (t.targetScale - t.scale) * 0.24;
+      if (Math.abs(t.scale - t.targetScale) < 0.003) {
+        t.scale = t.targetScale;
+      }
+
+      const isSelected = t.id === activeTile;
+      const isGrabbed = t.id === grabbedTileId;
+
+      ctx.save();
+      ctx.translate(t.cx, t.cy);
+      ctx.scale(t.scale, t.scale);
+
+      const x = -t.bw / 2;
+      const y = -t.bh / 2;
+
+      ctx.fillStyle = isGrabbed
+        ? 'rgba(14, 42, 74, 0.88)'
+        : isSelected
+          ? 'rgba(8, 28, 52, 0.80)'
+          : 'rgba(6, 18, 34, 0.64)';
+      ctx.strokeStyle = isGrabbed
+        ? '#ffffff'
+        : isSelected
+          ? 'rgba(34, 211, 238, 0.95)'
+          : 'rgba(103, 232, 249, 0.35)';
+      ctx.lineWidth = isGrabbed || isSelected ? 2.2 : 1.2;
+
+      ctx.beginPath();
+      ctx.roundRect(x, y, t.bw, t.bh, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      const headerText = t.aiTitle || t.title;
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText(headerText, x + 10, y + 17);
+
+      ctx.fillStyle = '#67e8f9';
+      ctx.font = '10px monospace';
+      ctx.fillText(`${t.scale.toFixed(2)}x`, x + t.bw - 42, y + 17);
+
+      ctx.strokeStyle = 'rgba(103, 232, 249, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x + 10, y + 23);
+      ctx.lineTo(x + t.bw - 10, y + 23);
+      ctx.stroke();
+
+      if (t.aiBody) {
+        ctx.fillStyle = '#e0f2fe';
+        ctx.font = '10.5px monospace';
+        drawWrappedText(t.aiBody, x + 10, y + 38, t.bw - 20, 14, 6);
+      } else if (t.kind === 'optics') {
+        ctx.fillStyle = '#a5f3fc';
+        ctx.font = '10px monospace';
+        ctx.fillText('HAND 1 : PINCH = GRAB', x + 10, y + 40);
+        ctx.fillText(`CENTER : ${Math.round(t.cx)}, ${Math.round(t.cy)}`, x + 10, y + 56);
+        ctx.fillText(isGrabbed ? 'STATE  : GRABBED' : 'STATE  : FREE', x + 10, y + 72);
+      } else if (t.kind === 'signal') {
+        const barAreaW = t.bw - 24;
+        const barStep = barAreaW / waveBars.length;
+        waveBars.forEach((amp, i) => {
+          const bh = Math.max(6, amp * (t.bh - 44));
+          const bx = x + 12 + i * barStep;
+          const by = y + t.bh - 12 - bh;
+          ctx.fillStyle = isSelected ? '#22d3ee' : 'rgba(56, 189, 248, 0.65)';
+          ctx.fillRect(bx, by, Math.max(3, barStep - 2), bh);
         });
       }
 
-      const replyText =
-        data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ||
-        "Brak odpowiedzi z modelu.";
-
-      return new Response(JSON.stringify({
-        title: `JARVIS // TILE #${Number(tileId ?? 0) + 1}`,
-        reply: replyText
-      }), {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    } catch (err) {
-      return new Response(JSON.stringify({
-        title: "PROXY // ERR",
-        reply: err?.message || "Błąd po stronie Workera"
-      }), {
-        status: 500,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      ctx.restore();
     }
-  }
-};
+
+    let busyFrame = false;
+    function renderLoop() {
+      const nowSec = performance.now() / 1000;
+
+      for (let i = 0; i < waveBars.length; i++) {
+        const targetBar = 0.25 + 0.65 * Math.abs(Math.sin(nowSec * 2.2 + i * 0.55));
+        waveBars[i] += (targetBar - waveBars[i]) * 0.15;
+      }
+
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = '#071324';
+      ctx.fillRect(0, 0, W, H);
+
+      if (cameraRunning && videoEl.readyState >= 2) {
+        ctx.save();
+        ctx.translate(W, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(videoEl, 0, 0, W, H);
+
+        if (showSkeleton) {
+          lastHandLandmarks.forEach((lm, idx) => {
+            drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: idx === 0 ? '#22d3ee' : '#38bdf8', lineWidth: 2 });
+            drawLandmarks(ctx, lm, { color: '#ffffff', lineWidth: 1, radius: 3 });
+          });
+        }
+        ctx.restore();
+
+        if (!busyFrame) {
+          busyFrame = true;
+          hands.send({ image: videoEl }).finally(() => { busyFrame = false; });
+        }
+      }
+
+      lastHandLandmarks.forEach((lm, idx) => {
+        const tPt = landmarkToCanvas(lm[4]);
+        const iPt = landmarkToCanvas(lm[8]);
+        ctx.save();
+        ctx.strokeStyle = idx === 0 ? '#ffffff' : '#22d3ee';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(tPt.x, tPt.y);
+        ctx.lineTo(iPt.x, iPt.y);
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      if (showTiles) {
+        const toDraw = [...tiles].sort((a, b) => (a.id === activeTile ? 1 : 0) - (b.id === activeTile ? 1 : 0));
+        toDraw.forEach(t => drawSingleTile(t, nowSec));
+        const act = getActiveTileObj();
+        tileScaleValEl.textContent = `${act.scale.toFixed(2)}x`;
+      }
+
+      requestAnimationFrame(renderLoop);
+    }
+
+    updateUI();
+    startCamera();
+    renderLoop();
+  </script>
+</body>
+</html>
