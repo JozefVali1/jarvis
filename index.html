@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>JARVIS Gesture HUD</title>
+  <title>J.A.R.V.I.S // HUD v2</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      background: #060b14;
+      background: #050a12;
       color: #67e8f9;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       overflow: hidden;
@@ -22,7 +22,7 @@
       align-items: center;
       padding: 10px 16px;
       border-bottom: 1px solid rgba(103, 232, 249, 0.25);
-      background: rgba(8, 18, 34, 0.85);
+      background: rgba(8, 18, 34, 0.9);
       z-index: 10;
       font-size: 13px;
     }
@@ -35,6 +35,26 @@
       margin-right: 8px;
       box-shadow: 0 0 8px #22d3ee;
     }
+    .controls {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    button {
+      background: rgba(34, 211, 238, 0.14);
+      color: #67e8f9;
+      border: 1px solid rgba(34, 211, 238, 0.45);
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button.active {
+      background: rgba(34, 211, 238, 0.32);
+      color: #ffffff;
+      border-color: #22d3ee;
+    }
     #stage {
       position: relative;
       flex: 1;
@@ -42,25 +62,24 @@
       align-items: center;
       justify-content: center;
       overflow: hidden;
-      background: radial-gradient(circle at center, #0c1f38 0%, #050911 75%);
+      background: radial-gradient(circle at center, #0c1f38 0%, #040810 80%);
     }
-    video {
-      display: none;
-    }
+    video { display: none; }
     canvas {
       max-width: 100%;
       max-height: 100%;
       border: 1px solid rgba(34, 211, 238, 0.35);
-      box-shadow: 0 0 30px rgba(34, 211, 238, 0.12);
+      box-shadow: 0 0 32px rgba(34, 211, 238, 0.14);
       border-radius: 8px;
     }
     .hud-panel {
       position: absolute;
-      background: rgba(8, 22, 42, 0.72);
+      background: rgba(7, 20, 38, 0.76);
       border: 1px solid rgba(103, 232, 249, 0.35);
       border-radius: 8px;
       padding: 10px 12px;
       font-size: 12px;
+      line-height: 1.5;
       backdrop-filter: blur(6px);
       pointer-events: none;
     }
@@ -71,19 +90,10 @@
       left: 50%;
       transform: translateX(-50%);
       white-space: nowrap;
+      text-align: center;
     }
     .val { color: #ffffff; font-weight: bold; }
-    button {
-      background: rgba(34, 211, 238, 0.15);
-      color: #67e8f9;
-      border: 1px solid rgba(34, 211, 238, 0.5);
-      padding: 6px 12px;
-      border-radius: 6px;
-      font-family: inherit;
-      font-size: 12px;
-      cursor: pointer;
-    }
-    button:active { background: rgba(34, 211, 238, 0.35); }
+    .warn { color: #fbbf24; font-weight: bold; }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
@@ -91,8 +101,11 @@
 </head>
 <body>
   <header>
-    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD</strong></div>
-    <button id="resetBtn">Reset Zoom (1.0x)</button>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v2.0</strong></div>
+    <div class="controls">
+      <button id="skeletonBtn" class="active">Szkielet: ON</button>
+      <button id="resetBtn">Reset (1.0x)</button>
+    </div>
   </header>
 
   <div id="stage">
@@ -100,17 +113,21 @@
     <canvas id="canvas" width="960" height="540"></canvas>
 
     <div id="top-left" class="hud-panel">
-      <div>HAND TRACKING: <span id="handStatus" class="val">WAITING</span></div>
-      <div>ZOOM LEVEL: <span id="zoomVal" class="val">1.00x</span></div>
+      <div>TRACKING: <span id="handStatus" class="val">WAITING</span></div>
+      <div>GESTURE: <span id="gestureVal" class="val">NONE</span></div>
+      <div>ZOOM: <span id="zoomVal" class="val">1.00x</span></div>
     </div>
 
     <div id="top-right" class="hud-panel">
-      <div>PINCH DIST: <span id="pinchVal" class="val">0.00</span></div>
-      <div>MODE: <span class="val">VIEWPORT ZOOM</span></div>
+      <div>PINCH RATIO: <span id="pinchVal" class="val">0.00</span></div>
+      <div>PAN OFFSET: <span id="panVal" class="val">0, 0</span></div>
+      <div>SYSTEM: <span class="val">ONLINE</span></div>
     </div>
 
     <div id="bottom-bar" class="hud-panel">
-      Rozsuń lub zsuń <strong>kciuk i palec wskazujący</strong>, aby przybliżać i oddalać obraz
+      <strong>Szczypnij (kciuk + wskazujący)</strong> = Zoom &nbsp;|&nbsp;
+      <strong>Ruch dłoni przy zoomie</strong> = Przesuwanie &nbsp;|&nbsp;
+      <strong>Rozłożona dłoń (5 palców)</strong> = Reset
     </div>
   </div>
 
@@ -118,28 +135,63 @@
     const videoEl = document.getElementById('video');
     const canvasEl = document.getElementById('canvas');
     const ctx = canvasEl.getContext('2d');
+
     const handStatusEl = document.getElementById('handStatus');
+    const gestureValEl = document.getElementById('gestureVal');
     const zoomValEl = document.getElementById('zoomVal');
     const pinchValEl = document.getElementById('pinchVal');
+    const panValEl = document.getElementById('panVal');
     const resetBtn = document.getElementById('resetBtn');
+    const skeletonBtn = document.getElementById('skeletonBtn');
 
+    let showSkeleton = true;
     let targetZoom = 1.0;
     let currentZoom = 1.0;
-    let lastPinchDist = null;
+    let targetPanX = 0;
+    let targetPanY = 0;
+    let currentPanX = 0;
+    let currentPanY = 0;
 
-    resetBtn.addEventListener('click', () => {
+    let lastPinchRatio = null;
+    let lastHandPos = null;
+    let openHandFrames = 0;
+
+    function resetView() {
       targetZoom = 1.0;
-      lastPinchDist = null;
+      targetPanX = 0;
+      targetPanY = 0;
+      lastPinchRatio = null;
+      lastHandPos = null;
+      openHandFrames = 0;
+    }
+
+    resetBtn.addEventListener('click', resetView);
+    skeletonBtn.addEventListener('click', () => {
+      showSkeleton = !showSkeleton;
+      skeletonBtn.textContent = `Szkielet: ${showSkeleton ? 'ON' : 'OFF'}`;
+      skeletonBtn.classList.toggle('active', showSkeleton);
     });
+
+    function countExtendedFingers(lm) {
+      let count = 0;
+      // Kciuk (porównanie w poziomie względem stawu)
+      if (Math.abs(lm[4].x - lm[2].x) > Math.abs(lm[3].x - lm[2].x) * 1.15) count++;
+      // Pozostałe 4 palce (czubek wyżej niż staw środkowy PIP)
+      const tips = [8, 12, 16, 20];
+      const pips = [6, 10, 14, 18];
+      for (let i = 0; i < tips.length; i++) {
+        if (lm[tips[i]].y < lm[pips[i]].y) count++;
+      }
+      return count;
+    }
 
     function drawHudOverlay(w, h) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(34, 211, 238, 0.65)';
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.7)';
       ctx.lineWidth = 2;
-      const pad = 24;
-      const arm = 22;
+      const pad = 22;
+      const arm = 24;
 
-      // Narożniki HUD
       const corners = [
         [pad, pad, 1, 1],
         [w - pad, pad, -1, 1],
@@ -158,63 +210,123 @@
       ctx.strokeStyle = 'rgba(103, 232, 249, 0.25)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(w / 2, h / 2, 42, 0, Math.PI * 2);
+      ctx.arc(w / 2, h / 2, 46, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(w / 2 - 58, h / 2);
+      ctx.lineTo(w / 2 - 34, h / 2);
+      ctx.moveTo(w / 2 + 34, h / 2);
+      ctx.lineTo(w / 2 + 58, h / 2);
       ctx.stroke();
       ctx.restore();
+    }
+
+    function clampPan(w, h, zoom) {
+      const maxPanX = ((zoom - 1) * w) / 2;
+      const maxPanY = ((zoom - 1) * h) / 2;
+      targetPanX = Math.max(-maxPanX, Math.min(maxPanX, targetPanX));
+      targetPanY = Math.max(-maxPanY, Math.min(maxPanY, targetPanY));
     }
 
     function onResults(results) {
       const w = canvasEl.width;
       const h = canvasEl.height;
 
-      // Płynne wygładzanie przybliżenia
-      currentZoom += (targetZoom - currentZoom) * 0.18;
+      // Wygładzanie ruchu i skali
+      currentZoom += (targetZoom - currentZoom) * 0.16;
+      if (currentZoom < 1.02) {
+        targetPanX = 0;
+        targetPanY = 0;
+      }
+      clampPan(w, h, currentZoom);
+      currentPanX += (targetPanX - currentPanX) * 0.18;
+      currentPanY += (targetPanY - currentPanY) * 0.18;
+
       zoomValEl.textContent = `${currentZoom.toFixed(2)}x`;
+      panValEl.textContent = `${Math.round(currentPanX)}, ${Math.round(currentPanY)}`;
 
       ctx.clearRect(0, 0, w, h);
 
+      // Wspólna transformacja kamery (lustro + zoom + przesunięcie)
+      ctx.save();
+      ctx.translate(w / 2 + currentPanX, h / 2 + currentPanY);
+      ctx.scale(-currentZoom, currentZoom);
+      ctx.translate(-w / 2, -h / 2);
+
       if (results.image) {
-        ctx.save();
-        // Lustrzane odbicie jak w kamerce + zoom względem środka
-        ctx.translate(w / 2, h / 2);
-        ctx.scale(-currentZoom, currentZoom);
-        ctx.translate(-w / 2, -h / 2);
         ctx.drawImage(results.image, 0, 0, w, h);
-        ctx.restore();
       }
 
       if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
         handStatusEl.textContent = 'ACTIVE';
         const lm = results.multiHandLandmarks[0];
-        const thumbTip = lm[4];
-        const indexTip = lm[8];
 
-        const dx = thumbTip.x - indexTip.x;
-        const dy = thumbTip.y - indexTip.y;
-        const dist = Math.hypot(dx, dy);
-        pinchValEl.textContent = dist.toFixed(2);
+        // Rysujemy szkielet w dokładnie tej samej przestrzeni co obraz
+        if (showSkeleton) {
+          drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: '#22d3ee', lineWidth: 2 / currentZoom });
+          drawLandmarks(ctx, lm, { color: '#ffffff', lineWidth: 1 / currentZoom, radius: 3 / currentZoom });
+        }
 
-        if (lastPinchDist !== null) {
-          const delta = dist - lastPinchDist;
-          if (Math.abs(delta) > 0.008) {
-            targetZoom = Math.min(3.5, Math.max(1.0, targetZoom + delta * 6.5));
+        // Rozmiar referencyjny dłoni (nadgarstek -> nasada środkowego palca)
+        const handScale = Math.max(0.05, Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y));
+        const pinchDist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+        const pinchRatio = pinchDist / handScale;
+        pinchValEl.textContent = pinchRatio.toFixed(2);
+
+        const extendedFingers = countExtendedFingers(lm);
+        const palmCenter = { x: lm[9].x, y: lm[9].y };
+
+        // Reset gestem: wszystkie 5 palców wyprostowanych przez ~25 klatek
+        if (extendedFingers === 5 && pinchRatio > 0.75 && currentZoom > 1.05) {
+          openHandFrames++;
+          gestureValEl.textContent = `RESET HOLD (${Math.min(100, Math.round((openHandFrames / 24) * 100))}%)`;
+          if (openHandFrames >= 24) {
+            resetView();
+            gestureValEl.textContent = 'VIEW RESET';
+          }
+        } else {
+          openHandFrames = 0;
+
+          // 1. Zmiana zoomu znormalizowanym szczypnięciem
+          if (lastPinchRatio !== null) {
+            const deltaRatio = pinchRatio - lastPinchRatio;
+            if (Math.abs(deltaRatio) > 0.025) {
+              targetZoom = Math.min(3.8, Math.max(1.0, targetZoom + deltaRatio * 1.45));
+              gestureValEl.textContent = deltaRatio > 0 ? 'PINCH ZOOM IN' : 'PINCH ZOOM OUT';
+            }
+          }
+
+          // 2. Przesuwanie obrazu dłonią, gdy widok jest powiększony
+          if (currentZoom > 1.08 && lastHandPos !== null) {
+            // Uwaga: oś X jest odbita lustrzanie, więc przesuwamy przeciwnie do dx kamery
+            const dx = -(palmCenter.x - lastHandPos.x) * w * 1.35;
+            const dy = (palmCenter.y - lastHandPos.y) * h * 1.35;
+            if (Math.hypot(dx, dy) > 1.5) {
+              targetPanX += dx;
+              targetPanY += dy;
+              clampPan(w, h, targetZoom);
+              if (Math.abs(pinchRatio - (lastPinchRatio ?? pinchRatio)) <= 0.025) {
+                gestureValEl.textContent = 'PANNING VIEW';
+              }
+            }
+          } else if (currentZoom <= 1.08) {
+            gestureValEl.textContent = 'READY';
           }
         }
-        lastPinchDist = dist;
 
-        // Rysowanie punktów dłoni w odbiciu lustrzanym
-        ctx.save();
-        ctx.translate(w, 0);
-        ctx.scale(-1, 1);
-        drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: '#22d3ee', lineWidth: 2 });
-        drawLandmarks(ctx, lm, { color: '#ffffff', lineWidth: 1, radius: 3 });
-        ctx.restore();
+        lastPinchRatio = pinchRatio;
+        lastHandPos = palmCenter;
       } else {
         handStatusEl.textContent = 'SEARCHING';
+        gestureValEl.textContent = 'NONE';
         pinchValEl.textContent = '0.00';
-        lastPinchDist = null;
+        lastPinchRatio = null;
+        lastHandPos = null;
+        openHandFrames = 0;
       }
 
+      ctx.restore();
       drawHudOverlay(w, h);
     }
 
@@ -225,8 +337,8 @@
     hands.setOptions({
       maxNumHands: 1,
       modelComplexity: 1,
-      minDetectionConfidence: 0.65,
-      minTrackingConfidence: 0.6
+      minDetectionConfidence: 0.7,
+      minTrackingConfidence: 0.65
     });
     hands.onResults(onResults);
 
