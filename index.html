@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>J.A.R.V.I.S // HUD v9 (Voice Debug + Fist Lock)</title>
+  <title>J.A.R.V.I.S // HUD v10 (Fast PL/EN Voice)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -104,7 +104,7 @@
 </head>
 <body>
   <header>
-    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v9.0</strong></div>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v10.0</strong></div>
     <div class="controls">
       <button id="micBtn">Mikrofon: OFF</button>
       <button id="lockZoomBtn">Zoom: UNLOCKED</button>
@@ -134,8 +134,8 @@
     </div>
 
     <div id="bottom-bar" class="hud-panel">
-      Głos (PL): <strong>"zablokuj zoom"</strong> / <strong>"odblokuj zoom"</strong> / <strong>"reset"</strong> / <strong>"kafelek"</strong> &nbsp;|&nbsp;
-      Gest bez klikania: <strong>Zaciśnij pięść (~0,6s)</strong> = Lock/Unlock Zoom
+      Głos: <strong>"zablokuj"</strong> / <strong>"odblokuj"</strong> / <strong>"reset"</strong> / <strong>"kafelek"</strong> / <strong>"ukryj"</strong> / <strong>"pokaż"</strong> &nbsp;|&nbsp;
+      Ręce: <strong>Kciuk+wskazujący</strong> = Zoom, <strong>Góra</strong> = Kafelek, <strong>Pięść</strong> = Lock
     </div>
   </div>
 
@@ -214,7 +214,6 @@
     }
 
     function isFist(lm) {
-      // Czubki palców wskazującego, środkowego, serdecznego i małego niżej (większe y) niż stawy PIP
       const tips = [8, 12, 16, 20];
       const pips = [6, 10, 14, 18];
       let curled = 0;
@@ -224,16 +223,19 @@
       return curled >= 4;
     }
 
-    // --- KOMENDY GŁOSOWE (pl-PL) Z DIAGNOSTYKĄ ---
+    // --- KOMENDY GŁOSOWE (SZYBKIE DOPASOWANIE PL + EN) ---
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     let recognition = null;
     let micWanted = false;
     let lastCmdTime = 0;
+    let lastExecutedPhrase = '';
 
-    function triggerVoiceCmd(label, fn) {
+    function triggerVoiceCmd(label, normalizedPhrase, fn) {
       const now = Date.now();
-      if (now - lastCmdTime < 900) return;
+      if (now - lastCmdTime < 1100 && normalizedPhrase === lastExecutedPhrase) return;
+      if (now - lastCmdTime < 650) return;
       lastCmdTime = now;
+      lastExecutedPhrase = normalizedPhrase;
       lastCmdValEl.textContent = label;
       fn();
     }
@@ -243,31 +245,51 @@
       if (!text) return;
       heardValEl.textContent = text.slice(0, 24);
 
-      if (text.includes('odblokuj') || text.includes('unlock')) {
-        triggerVoiceCmd('UNLOCK ZOOM', () => {
+      if (text.includes('odblokuj') || text.includes('unlock') || text.includes('puść zoom') || text.includes('pusc zoom')) {
+        triggerVoiceCmd('UNLOCK ZOOM', text, () => {
           zoomLocked = false;
           syncZoomLockUI();
         });
-      } else if (text.includes('zablokuj') || text.includes('blokuj') || text.includes('lock')) {
-        triggerVoiceCmd('LOCK ZOOM', () => {
+      } else if (
+        text.includes('zablokuj') ||
+        text.includes('blokuj') ||
+        text.includes('lock') ||
+        text.includes('zamroź') ||
+        text.includes('zamroz')
+      ) {
+        triggerVoiceCmd('LOCK ZOOM', text, () => {
           zoomLocked = true;
           syncZoomLockUI();
         });
-      } else if (text.includes('reset') || text.includes('wyzeruj') || text.includes('wróć') || text.includes('wroc')) {
-        triggerVoiceCmd('RESET ZOOM', () => {
+      } else if (
+        text.includes('reset') ||
+        text.includes('wyzeruj') ||
+        text.includes('wróć') ||
+        text.includes('wroc') ||
+        text.includes('normalny')
+      ) {
+        triggerVoiceCmd('RESET ZOOM', text, () => {
           resetView();
         });
-      } else if (text.includes('kafelek') || text.includes('dalej') || text.includes('następn') || text.includes('nastepn') || text.includes('next')) {
-        triggerVoiceCmd('NEXT TILE', () => {
+      } else if (
+        text.includes('kafelek') ||
+        text.includes('kafelki') ||
+        text.includes('dalej') ||
+        text.includes('następn') ||
+        text.includes('nastepn') ||
+        text.includes('next') ||
+        text.includes('tile')
+      ) {
+        triggerVoiceCmd('NEXT TILE', text, () => {
           nextTile();
         });
-      } else if (text.includes('ukryj') || text.includes('wyłącz') || text.includes('wylacz') || text.includes('tiles off')) {
-        triggerVoiceCmd('TILES OFF', () => {
+      } else if (text.includes('ukryj') || text.includes('wyłącz') || text.includes('wylacz') || text.includes('hide')) {
+        triggerVoiceCmd('TILES OFF', text, () => {
           showTiles = false;
           syncTilesUI();
         });
-      } else if (text.includes('pokaż') || text.includes('pokaz') || text.includes('włącz') || text.includes('wlacz') || text.includes('tiles on')) {
-        triggerVoiceCmd('TILES ON', () => {
+      } else if (text.includes('pokaż') || text.includes('pokaz') || text.includes('włącz') || text.includes('wlacz') || text.includes('show')) {
+        triggerVoiceCmd('TILES ON', text, () => {
           showTiles = true;
           syncTilesUI();
         });
@@ -299,10 +321,7 @@
         const lastIdx = event.results.length - 1;
         const res = event.results[lastIdx];
         const transcript = res[0].transcript;
-        heardValEl.textContent = transcript.slice(0, 24);
-        if (res.isFinal) {
-          handleTranscript(transcript);
-        }
+        handleTranscript(transcript);
       };
 
       recognition.onerror = (e) => {
@@ -320,11 +339,11 @@
           micStateValEl.textContent = 'RESTARTING';
           setTimeout(() => {
             if (micWanted) {
-              try { recognition.start(); } catch (err) {
+              try { recognition.start(); } catch (_) {
                 errCodeValEl.textContent = 'START_ERR';
               }
             }
-          }, 300);
+          }, 220);
         } else {
           micStateValEl.textContent = 'OFF';
           micBtn.textContent = 'Mikrofon: OFF';
@@ -344,7 +363,7 @@
       if (micWanted) {
         micStateValEl.textContent = 'CALLING_START';
         errCodeValEl.textContent = 'NONE';
-        try { recognition.start(); } catch (err) {
+        try { recognition.start(); } catch (_) {
           errCodeValEl.textContent = 'EXC_START';
         }
       } else {
@@ -517,115 +536,4 @@
       const h = canvasEl.height;
       const nowSec = performance.now() / 1000;
 
-      currentZoom += (targetZoom - currentZoom) * 0.14;
-      zoomHistory.push(currentZoom);
-      zoomHistory.shift();
-
-      for (let i = 0; i < waveBars.length; i++) {
-        const targetBar = 0.25 + 0.65 * Math.abs(Math.sin(nowSec * 2.2 + i * 0.55));
-        waveBars[i] += (targetBar - waveBars[i]) * 0.15;
-      }
-
-      zoomValEl.textContent = `${currentZoom.toFixed(2)}x`;
-
-      ctx.clearRect(0, 0, w, h);
-
-      ctx.save();
-      ctx.translate(w / 2, h / 2);
-      ctx.scale(-currentZoom, currentZoom);
-      ctx.translate(-w / 2, -h / 2);
-
-      if (results.image) {
-        ctx.drawImage(results.image, 0, 0, w, h);
-      }
-
-      const handsList = results.multiHandLandmarks || [];
-      handsCountValEl.textContent = String(handsList.length);
-
-      handsList.forEach((lm, idx) => {
-        if (showSkeleton) {
-          const color = idx === 0 ? '#22d3ee' : '#38bdf8';
-          drawConnectors(ctx, lm, HAND_CONNECTIONS, { color, lineWidth: 2 / currentZoom });
-          drawLandmarks(ctx, lm, { color: '#ffffff', lineWidth: 1 / currentZoom, radius: 3 / currentZoom });
-        }
-      });
-
-      if (handsList.length > 0) {
-        const sortedByY = [...handsList].sort((a, b) => b[9].y - a[9].y);
-        const zoomHand = sortedByY[0];
-        const candidateSwitchHand = handsList.length >= 2 ? sortedByY[1] : sortedByY[0];
-
-        // Gest zaciśniętej pięści -> przełącza blokadę zoomu
-        const fistActive = isFist(zoomHand);
-        if (!fistActive) {
-          fistArmed = true;
-          fistHoldProgress = Math.max(0, fistHoldProgress - 0.14);
-        } else if (fistArmed) {
-          fistHoldProgress = Math.min(1.0, fistHoldProgress + 1 / 16);
-          if (fistHoldProgress >= 1.0) {
-            toggleZoomLock();
-            fistHoldProgress = 0;
-            fistArmed = false;
-          }
-        }
-
-        const rawPinch = getPinchRatio(zoomHand);
-        smoothedPinch = smoothedPinch === null ? rawPinch : smoothedPinch + (rawPinch - smoothedPinch) * 0.25;
-
-        if (!zoomLocked && !fistActive) {
-          const mappedZoom = pinchToZoom(smoothedPinch);
-          if (Math.abs(mappedZoom - targetZoom) > 0.03) {
-            targetZoom = mappedZoom;
-          }
-        }
-
-        const inUpperZone = candidateSwitchHand[9].y < 0.34;
-        if (!inUpperZone) {
-          switchArmed = true;
-          switchHoldProgress = Math.max(0, switchHoldProgress - 0.12);
-        } else if (switchArmed) {
-          switchHoldProgress = Math.min(1.0, switchHoldProgress + 1 / 18);
-          if (switchHoldProgress >= 1.0) {
-            nextTile();
-            switchHoldProgress = 0;
-            switchArmed = false;
-          }
-        }
-      } else {
-        smoothedPinch = null;
-        switchHoldProgress = Math.max(0, switchHoldProgress - 0.15);
-        fistHoldProgress = Math.max(0, fistHoldProgress - 0.15);
-      }
-
-      ctx.restore();
-
-      drawFloatingTiles(nowSec);
-      drawHudOverlay(w, h);
-    }
-
-    const hands = new Hands({
-      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
-    });
-
-    hands.setOptions({
-      maxNumHands: 2,
-      modelComplexity: 1,
-      minDetectionConfidence: 0.7,
-      minTrackingConfidence: 0.65
-    });
-    hands.onResults(onResults);
-
-    const camera = new Camera(videoEl, {
-      onFrame: async () => {
-        await hands.send({ image: videoEl });
-      },
-      width: 960,
-      height: 540
-    });
-
-    camera.start().catch(() => {
-      handsCountValEl.textContent = 'ERR';
-    });
-  </script>
-</body>
-</html>
+      currentZoom += (targetZoom - currentZoom) *
