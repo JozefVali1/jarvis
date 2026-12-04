@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>J.A.R.V.I.S // HUD v6 (Hold Switch)</title>
+  <title>J.A.R.V.I.S // HUD v8 (PL Voice)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -104,8 +104,10 @@
 </head>
 <body>
   <header>
-    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v6.0</strong></div>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v8.0 (PL)</strong></div>
     <div class="controls">
+      <button id="micBtn">Mikrofon: OFF</button>
+      <button id="ttsBtn" class="active">Mowa PL: ON</button>
       <button id="lockZoomBtn">Zoom: UNLOCKED</button>
       <button id="tilesBtn" class="active">Kafelki: ON</button>
       <button id="nextTileBtn">Następny kafelek</button>
@@ -125,14 +127,13 @@
     </div>
 
     <div id="top-right" class="hud-panel">
-      <div>ACTION: <span id="actionVal" class="val">STANDBY</span></div>
-      <div>SWITCH HOLD: <span id="holdVal" class="val">0%</span></div>
-      <div>PINCH: <span id="pinchVal" class="val">0.00</span></div>
+      <div>VOICE (PL): <span id="voiceStatusVal" class="val">OFF</span></div>
+      <div>HEARD: <span id="heardVal" class="val">-</span></div>
+      <div>LAST CMD: <span id="lastCmdVal" class="val">NONE</span></div>
     </div>
 
     <div id="bottom-bar" class="hud-panel">
-      <strong>Kciuk + wskazujący</strong> = Poziom zoomu &nbsp;|&nbsp;
-      <strong>Przytrzymaj dłoń w górnej strefie kadru (~0,65s)</strong> = Następny kafelek
+      Mów po polsku: <strong>"zablokuj zoom"</strong>, <strong>"odblokuj zoom"</strong>, <strong>"reset"</strong>, <strong>"następny kafelek"</strong>, <strong>"ukryj/pokaż kafelki"</strong>
     </div>
   </div>
 
@@ -144,10 +145,12 @@
     const handsCountValEl = document.getElementById('handsCountVal');
     const zoomValEl = document.getElementById('zoomVal');
     const activeTileValEl = document.getElementById('activeTileVal');
-    const actionValEl = document.getElementById('actionVal');
-    const holdValEl = document.getElementById('holdVal');
-    const pinchValEl = document.getElementById('pinchVal');
+    const voiceStatusValEl = document.getElementById('voiceStatusVal');
+    const heardValEl = document.getElementById('heardVal');
+    const lastCmdValEl = document.getElementById('lastCmdVal');
 
+    const micBtn = document.getElementById('micBtn');
+    const ttsBtn = document.getElementById('ttsBtn');
     const lockZoomBtn = document.getElementById('lockZoomBtn');
     const tilesBtn = document.getElementById('tilesBtn');
     const nextTileBtn = document.getElementById('nextTileBtn');
@@ -157,6 +160,7 @@
     let zoomLocked = false;
     let showTiles = true;
     let showSkeleton = true;
+    let ttsEnabled = true;
     let activeTileIndex = 0;
 
     let targetZoom = 1.0;
@@ -167,44 +171,191 @@
     let currentPanY = 0;
 
     let smoothedPinch = null;
-    let switchHoldProgress = 0; // 0.0 -> 1.0
-    let switchArmed = true;     // wymaga wyjścia z górnej strefy po przełączeniu
+    let switchHoldProgress = 0;
+    let switchArmed = true;
 
     const zoomHistory = new Array(36).fill(1.0);
     const waveBars = new Array(18).fill(0.35);
     const tileNames = ['#1 OPTICS', '#2 SIGNAL', '#3 SYSTEM'];
+    const tileFriendlyNames = ['Optyka', 'Sygnał', 'System'];
+
+    function speakPl(phrase) {
+      if (!ttsEnabled || !('speechSynthesis' in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(phrase);
+        utter.lang = 'pl-PL';
+        utter.rate = 1.05;
+        window.speechSynthesis.speak(utter);
+      } catch (_) {}
+    }
+
+    function syncZoomLockUI() {
+      lockZoomBtn.textContent = `Zoom: ${zoomLocked ? 'LOCKED' : 'UNLOCKED'}`;
+      lockZoomBtn.classList.toggle('active', zoomLocked);
+    }
+
+    function syncTilesUI() {
+      tilesBtn.textContent = `Kafelki: ${showTiles ? 'ON' : 'OFF'}`;
+      tilesBtn.classList.toggle('active', showTiles);
+    }
 
     function updateActiveTileLabel() {
       activeTileValEl.textContent = tileNames[activeTileIndex];
     }
 
-    function nextTile() {
+    function nextTile(withVoice = false) {
       activeTileIndex = (activeTileIndex + 1) % tileNames.length;
       updateActiveTileLabel();
+      if (withVoice) {
+        speakPl(`Aktywny kafelek: ${tileFriendlyNames[activeTileIndex]}`);
+      }
     }
 
-    function resetView() {
+    function resetView(withVoice = false) {
       targetZoom = 1.0;
       targetPanX = 0;
       targetPanY = 0;
       smoothedPinch = null;
       switchHoldProgress = 0;
       switchArmed = true;
+      if (withVoice) {
+        speakPl('Widok zresetowany');
+      }
     }
+
+    // --- KOMENDY GŁOSOWE PO POLSKU (pl-PL) ---
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition = null;
+    let micWanted = false;
+    let lastCmdTime = 0;
+
+    function triggerVoiceCmd(label, spokenReply, fn) {
+      const now = Date.now();
+      if (now - lastCmdTime < 950) return;
+      lastCmdTime = now;
+      lastCmdValEl.textContent = label;
+      fn();
+      speakPl(spokenReply);
+    }
+
+    function handleTranscript(rawText) {
+      const text = rawText.toLowerCase().trim();
+      if (!text) return;
+      heardValEl.textContent = text.slice(0, 22);
+
+      if (text.includes('odblokuj') || text.includes('unlock')) {
+        triggerVoiceCmd('ODBLOKUJ ZOOM', 'Zoom odblokowany', () => {
+          zoomLocked = false;
+          syncZoomLockUI();
+        });
+      } else if (text.includes('zablokuj') || text.includes('blokuj') || text.includes('lock')) {
+        triggerVoiceCmd('ZABLOKUJ ZOOM', 'Zoom zablokowany', () => {
+          zoomLocked = true;
+          syncZoomLockUI();
+        });
+      } else if (text.includes('reset') || text.includes('wyzeruj') || text.includes('wróć') || text.includes('wroc')) {
+        triggerVoiceCmd('RESET ZOOM', 'Widok zresetowany', () => {
+          resetView(false);
+        });
+      } else if (text.includes('kafelek') || text.includes('dalej') || text.includes('następn') || text.includes('nastepn') || text.includes('next')) {
+        triggerVoiceCmd('NASTĘPNY KAFELEK', null, () => {
+          nextTile(true);
+        });
+      } else if (text.includes('ukryj') || text.includes('wyłącz kafelki') || text.includes('wylacz kafelki') || text.includes('tiles off')) {
+        triggerVoiceCmd('UKRYJ KAFELKI', 'Ukryto kafelki', () => {
+          showTiles = false;
+          syncTilesUI();
+        });
+      } else if (text.includes('pokaż') || text.includes('pokaz') || text.includes('włącz kafelki') || text.includes('wlacz kafelki') || text.includes('tiles on')) {
+        triggerVoiceCmd('POKAŻ KAFELKI', 'Pokazano kafelki', () => {
+          showTiles = true;
+          syncTilesUI();
+        });
+      } else if (text.includes('jarvis') || text.includes('cześć') || text.includes('czesc') || text.includes('słucham') || text.includes('slucham')) {
+        lastCmdValEl.textContent = 'SŁUCHAM';
+        speakPl('Słucham. Wydaj polecenie.');
+      }
+    }
+
+    if (SpeechRec) {
+      recognition = new SpeechRec();
+      recognition.lang = 'pl-PL';
+      recognition.continuous = false;
+      recognition.interimResults = false;
+
+      recognition.onstart = () => {
+        voiceStatusValEl.textContent = 'LISTENING';
+        micBtn.textContent = 'Mikrofon: ON';
+        micBtn.classList.add('active');
+      };
+
+      recognition.onresult = (event) => {
+        const lastIdx = event.results.length - 1;
+        const transcript = event.results[lastIdx][0].transcript;
+        handleTranscript(transcript);
+      };
+
+      recognition.onerror = (e) => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          micWanted = false;
+          voiceStatusValEl.textContent = 'BLOCKED';
+          micBtn.textContent = 'Mikrofon: OFF';
+          micBtn.classList.remove('active');
+        }
+      };
+
+      recognition.onend = () => {
+        if (micWanted) {
+          setTimeout(() => {
+            if (micWanted) {
+              try { recognition.start(); } catch (_) {}
+            }
+          }, 250);
+        } else {
+          voiceStatusValEl.textContent = 'OFF';
+          micBtn.textContent = 'Mikrofon: OFF';
+          micBtn.classList.remove('active');
+        }
+      };
+    } else {
+      voiceStatusValEl.textContent = 'UNSUPPORTED';
+      micBtn.disabled = true;
+      micBtn.textContent = 'Mikrofon: N/A';
+    }
+
+    micBtn.addEventListener('click', () => {
+      if (!recognition) return;
+      micWanted = !micWanted;
+      if (micWanted) {
+        voiceStatusValEl.textContent = 'STARTING';
+        speakPl('Mikrofon aktywny');
+        try { recognition.start(); } catch (_) {}
+      } else {
+        try { recognition.stop(); } catch (_) {}
+        voiceStatusValEl.textContent = 'OFF';
+        micBtn.textContent = 'Mikrofon: OFF';
+        micBtn.classList.remove('active');
+      }
+    });
+
+    ttsBtn.addEventListener('click', () => {
+      ttsEnabled = !ttsEnabled;
+      ttsBtn.textContent = `Mowa PL: ${ttsEnabled ? 'ON' : 'OFF'}`;
+      ttsBtn.classList.toggle('active', ttsEnabled);
+    });
 
     lockZoomBtn.addEventListener('click', () => {
       zoomLocked = !zoomLocked;
-      lockZoomBtn.textContent = `Zoom: ${zoomLocked ? 'LOCKED' : 'UNLOCKED'}`;
-      lockZoomBtn.classList.toggle('active', zoomLocked);
+      syncZoomLockUI();
     });
 
     tilesBtn.addEventListener('click', () => {
       showTiles = !showTiles;
-      tilesBtn.textContent = `Kafelki: ${showTiles ? 'ON' : 'OFF'}`;
-      tilesBtn.classList.toggle('active', showTiles);
+      syncTilesUI();
     });
 
-    nextTileBtn.addEventListener('click', nextTile);
+    nextTileBtn.addEventListener('click', () => nextTile(false));
 
     skeletonBtn.addEventListener('click', () => {
       showSkeleton = !showSkeleton;
@@ -212,7 +363,7 @@
       skeletonBtn.classList.toggle('active', showSkeleton);
     });
 
-    resetBtn.addEventListener('click', resetView);
+    resetBtn.addEventListener('click', () => resetView(false));
 
     function getPinchRatio(lm) {
       const handScale = Math.max(0.06, Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y));
@@ -309,7 +460,6 @@
     function drawHudOverlay(w, h) {
       ctx.save();
 
-      // Delikatna linia górnej strefy przełączania kafelka (y = 0.34 kadru)
       const zoneY = h * 0.34;
       ctx.strokeStyle = switchHoldProgress > 0 ? 'rgba(34, 211, 238, 0.55)' : 'rgba(103, 232, 249, 0.14)';
       ctx.setLineDash([6, 6]);
@@ -320,7 +470,6 @@
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Pasek ładowania gestu przełączania kafelka na środku u góry
       if (switchHoldProgress > 0) {
         const barW = 220;
         const barH = 8;
@@ -401,48 +550,33 @@
       });
 
       if (handsList.length > 0) {
-        // Sortujemy dłonie po wysokości środka dłoni (lm[9].y): niższa (większe y) = zoom, wyższa (mniejsze y) = potencjalny switch
         const sortedByY = [...handsList].sort((a, b) => b[9].y - a[9].y);
         const zoomHand = sortedByY[0];
         const candidateSwitchHand = handsList.length >= 2 ? sortedByY[1] : sortedByY[0];
 
         const rawPinch = getPinchRatio(zoomHand);
         smoothedPinch = smoothedPinch === null ? rawPinch : smoothedPinch + (rawPinch - smoothedPinch) * 0.25;
-        pinchValEl.textContent = smoothedPinch.toFixed(2);
 
         if (!zoomLocked) {
           const mappedZoom = pinchToZoom(smoothedPinch);
           if (Math.abs(mappedZoom - targetZoom) > 0.03) {
             targetZoom = mappedZoom;
-            actionValEl.textContent = 'ZOOM SET';
-          } else {
-            actionValEl.textContent = 'ZOOM HOLD';
           }
-        } else {
-          actionValEl.textContent = 'ZOOM LOCKED';
         }
 
-        // Gest przełączania: dłoń w górnej strefie kadru (y < 0.34), przytrzymana ~0.65s (~18 klatek)
         const inUpperZone = candidateSwitchHand[9].y < 0.34;
         if (!inUpperZone) {
           switchArmed = true;
           switchHoldProgress = Math.max(0, switchHoldProgress - 0.12);
         } else if (switchArmed) {
           switchHoldProgress = Math.min(1.0, switchHoldProgress + 1 / 18);
-          actionValEl.textContent = 'SWITCH HOLDING';
           if (switchHoldProgress >= 1.0) {
-            nextTile();
+            nextTile(true);
             switchHoldProgress = 0;
             switchArmed = false;
-            actionValEl.textContent = 'TILE SWITCHED';
           }
         }
-
-        holdValEl.textContent = `${Math.round(switchHoldProgress * 100)}%`;
       } else {
-        actionValEl.textContent = 'STANDBY';
-        holdValEl.textContent = '0%';
-        pinchValEl.textContent = '0.00';
         smoothedPinch = null;
         switchHoldProgress = Math.max(0, switchHoldProgress - 0.15);
       }
