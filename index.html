@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>J.A.R.V.I.S // HUD v2</title>
+  <title>J.A.R.V.I.S // HUD v3 (Dual Hand)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -93,7 +93,6 @@
       text-align: center;
     }
     .val { color: #ffffff; font-weight: bold; }
-    .warn { color: #fbbf24; font-weight: bold; }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
@@ -101,7 +100,7 @@
 </head>
 <body>
   <header>
-    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v2.0</strong></div>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v3.0</strong></div>
     <div class="controls">
       <button id="skeletonBtn" class="active">Szkielet: ON</button>
       <button id="resetBtn">Reset (1.0x)</button>
@@ -113,21 +112,20 @@
     <canvas id="canvas" width="960" height="540"></canvas>
 
     <div id="top-left" class="hud-panel">
-      <div>TRACKING: <span id="handStatus" class="val">WAITING</span></div>
-      <div>GESTURE: <span id="gestureVal" class="val">NONE</span></div>
+      <div>HANDS DETECTED: <span id="handsCountVal" class="val">0</span></div>
       <div>ZOOM: <span id="zoomVal" class="val">1.00x</span></div>
+      <div>PAN OFFSET: <span id="panVal" class="val">0, 0</span></div>
     </div>
 
     <div id="top-right" class="hud-panel">
+      <div>ZOOM HAND: <span id="zoomHandVal" class="val">IDLE</span></div>
+      <div>PAN HAND: <span id="panHandVal" class="val">IDLE</span></div>
       <div>PINCH RATIO: <span id="pinchVal" class="val">0.00</span></div>
-      <div>PAN OFFSET: <span id="panVal" class="val">0, 0</span></div>
-      <div>SYSTEM: <span class="val">ONLINE</span></div>
     </div>
 
     <div id="bottom-bar" class="hud-panel">
-      <strong>Szczypnij (kciuk + wskazujący)</strong> = Zoom &nbsp;|&nbsp;
-      <strong>Ruch dłoni przy zoomie</strong> = Przesuwanie &nbsp;|&nbsp;
-      <strong>Rozłożona dłoń (5 palców)</strong> = Reset
+      <strong>1 dłoń:</strong> Szczypnięcie = Zoom, ruch = Przesuwanie &nbsp;|&nbsp;
+      <strong>2 dłonie:</strong> Jedna = Zoom (szczypnięcie), druga = Przesuwanie
     </div>
   </div>
 
@@ -136,11 +134,12 @@
     const canvasEl = document.getElementById('canvas');
     const ctx = canvasEl.getContext('2d');
 
-    const handStatusEl = document.getElementById('handStatus');
-    const gestureValEl = document.getElementById('gestureVal');
+    const handsCountValEl = document.getElementById('handsCountVal');
     const zoomValEl = document.getElementById('zoomVal');
-    const pinchValEl = document.getElementById('pinchVal');
     const panValEl = document.getElementById('panVal');
+    const zoomHandValEl = document.getElementById('zoomHandVal');
+    const panHandValEl = document.getElementById('panHandVal');
+    const pinchValEl = document.getElementById('pinchVal');
     const resetBtn = document.getElementById('resetBtn');
     const skeletonBtn = document.getElementById('skeletonBtn');
 
@@ -153,16 +152,16 @@
     let currentPanY = 0;
 
     let lastPinchRatio = null;
-    let lastHandPos = null;
-    let openHandFrames = 0;
+    let lastPanPos = null;
+    let lastSinglePos = null;
 
     function resetView() {
       targetZoom = 1.0;
       targetPanX = 0;
       targetPanY = 0;
       lastPinchRatio = null;
-      lastHandPos = null;
-      openHandFrames = 0;
+      lastPanPos = null;
+      lastSinglePos = null;
     }
 
     resetBtn.addEventListener('click', resetView);
@@ -172,17 +171,17 @@
       skeletonBtn.classList.toggle('active', showSkeleton);
     });
 
-    function countExtendedFingers(lm) {
-      let count = 0;
-      // Kciuk (porównanie w poziomie względem stawu)
-      if (Math.abs(lm[4].x - lm[2].x) > Math.abs(lm[3].x - lm[2].x) * 1.15) count++;
-      // Pozostałe 4 palce (czubek wyżej niż staw środkowy PIP)
-      const tips = [8, 12, 16, 20];
-      const pips = [6, 10, 14, 18];
-      for (let i = 0; i < tips.length; i++) {
-        if (lm[tips[i]].y < lm[pips[i]].y) count++;
-      }
-      return count;
+    function getPinchRatio(lm) {
+      const handScale = Math.max(0.05, Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y));
+      const pinchDist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+      return pinchDist / handScale;
+    }
+
+    function clampPan(w, h, zoom) {
+      const maxPanX = ((zoom - 1) * w) / 2;
+      const maxPanY = ((zoom - 1) * h) / 2;
+      targetPanX = Math.max(-maxPanX, Math.min(maxPanX, targetPanX));
+      targetPanY = Math.max(-maxPanY, Math.min(maxPanY, targetPanY));
     }
 
     function drawHudOverlay(w, h) {
@@ -206,34 +205,18 @@
         ctx.stroke();
       }
 
-      // Celownik na środku
       ctx.strokeStyle = 'rgba(103, 232, 249, 0.25)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.arc(w / 2, h / 2, 46, 0, Math.PI * 2);
       ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(w / 2 - 58, h / 2);
-      ctx.lineTo(w / 2 - 34, h / 2);
-      ctx.moveTo(w / 2 + 34, h / 2);
-      ctx.lineTo(w / 2 + 58, h / 2);
-      ctx.stroke();
       ctx.restore();
-    }
-
-    function clampPan(w, h, zoom) {
-      const maxPanX = ((zoom - 1) * w) / 2;
-      const maxPanY = ((zoom - 1) * h) / 2;
-      targetPanX = Math.max(-maxPanX, Math.min(maxPanX, targetPanX));
-      targetPanY = Math.max(-maxPanY, Math.min(maxPanY, targetPanY));
     }
 
     function onResults(results) {
       const w = canvasEl.width;
       const h = canvasEl.height;
 
-      // Wygładzanie ruchu i skali
       currentZoom += (targetZoom - currentZoom) * 0.16;
       if (currentZoom < 1.02) {
         targetPanX = 0;
@@ -248,7 +231,6 @@
 
       ctx.clearRect(0, 0, w, h);
 
-      // Wspólna transformacja kamery (lustro + zoom + przesunięcie)
       ctx.save();
       ctx.translate(w / 2 + currentPanX, h / 2 + currentPanY);
       ctx.scale(-currentZoom, currentZoom);
@@ -258,72 +240,83 @@
         ctx.drawImage(results.image, 0, 0, w, h);
       }
 
-      if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
-        handStatusEl.textContent = 'ACTIVE';
-        const lm = results.multiHandLandmarks[0];
+      const handsList = results.multiHandLandmarks || [];
+      handsCountValEl.textContent = String(handsList.length);
 
-        // Rysujemy szkielet w dokładnie tej samej przestrzeni co obraz
+      // Rysowanie obu dłoni
+      handsList.forEach((lm, idx) => {
         if (showSkeleton) {
-          drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: '#22d3ee', lineWidth: 2 / currentZoom });
+          const color = idx === 0 ? '#22d3ee' : '#38bdf8';
+          drawConnectors(ctx, lm, HAND_CONNECTIONS, { color, lineWidth: 2 / currentZoom });
           drawLandmarks(ctx, lm, { color: '#ffffff', lineWidth: 1 / currentZoom, radius: 3 / currentZoom });
         }
+      });
 
-        // Rozmiar referencyjny dłoni (nadgarstek -> nasada środkowego palca)
-        const handScale = Math.max(0.05, Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y));
-        const pinchDist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
-        const pinchRatio = pinchDist / handScale;
+      if (handsList.length === 2) {
+        lastSinglePos = null;
+        // Dłoń 0 = ZOOM (szczypnięcie), Dłoń 1 = PAN (przesuwanie)
+        const zoomHand = handsList[0];
+        const panHand = handsList[1];
+
+        const pinchRatio = getPinchRatio(zoomHand);
         pinchValEl.textContent = pinchRatio.toFixed(2);
+        zoomHandValEl.textContent = 'PINCH ZOOM';
 
-        const extendedFingers = countExtendedFingers(lm);
-        const palmCenter = { x: lm[9].x, y: lm[9].y };
-
-        // Reset gestem: wszystkie 5 palców wyprostowanych przez ~25 klatek
-        if (extendedFingers === 5 && pinchRatio > 0.75 && currentZoom > 1.05) {
-          openHandFrames++;
-          gestureValEl.textContent = `RESET HOLD (${Math.min(100, Math.round((openHandFrames / 24) * 100))}%)`;
-          if (openHandFrames >= 24) {
-            resetView();
-            gestureValEl.textContent = 'VIEW RESET';
-          }
-        } else {
-          openHandFrames = 0;
-
-          // 1. Zmiana zoomu znormalizowanym szczypnięciem
-          if (lastPinchRatio !== null) {
-            const deltaRatio = pinchRatio - lastPinchRatio;
-            if (Math.abs(deltaRatio) > 0.025) {
-              targetZoom = Math.min(3.8, Math.max(1.0, targetZoom + deltaRatio * 1.45));
-              gestureValEl.textContent = deltaRatio > 0 ? 'PINCH ZOOM IN' : 'PINCH ZOOM OUT';
-            }
-          }
-
-          // 2. Przesuwanie obrazu dłonią, gdy widok jest powiększony
-          if (currentZoom > 1.08 && lastHandPos !== null) {
-            // Uwaga: oś X jest odbita lustrzanie, więc przesuwamy przeciwnie do dx kamery
-            const dx = -(palmCenter.x - lastHandPos.x) * w * 1.35;
-            const dy = (palmCenter.y - lastHandPos.y) * h * 1.35;
-            if (Math.hypot(dx, dy) > 1.5) {
-              targetPanX += dx;
-              targetPanY += dy;
-              clampPan(w, h, targetZoom);
-              if (Math.abs(pinchRatio - (lastPinchRatio ?? pinchRatio)) <= 0.025) {
-                gestureValEl.textContent = 'PANNING VIEW';
-              }
-            }
-          } else if (currentZoom <= 1.08) {
-            gestureValEl.textContent = 'READY';
+        if (lastPinchRatio !== null) {
+          const deltaRatio = pinchRatio - lastPinchRatio;
+          if (Math.abs(deltaRatio) > 0.025) {
+            targetZoom = Math.min(3.8, Math.max(1.0, targetZoom + deltaRatio * 1.45));
           }
         }
-
         lastPinchRatio = pinchRatio;
-        lastHandPos = palmCenter;
+
+        const panCenter = { x: panHand[9].x, y: panHand[9].y };
+        if (currentZoom > 1.05 && lastPanPos !== null) {
+          const dx = -(panCenter.x - lastPanPos.x) * w * 1.35;
+          const dy = (panCenter.y - lastPanPos.y) * h * 1.35;
+          targetPanX += dx;
+          targetPanY += dy;
+          clampPan(w, h, targetZoom);
+          panHandValEl.textContent = 'PANNING';
+        } else {
+          panHandValEl.textContent = currentZoom > 1.05 ? 'READY' : 'ZOOM > 1.0x';
+        }
+        lastPanPos = panCenter;
+      } else if (handsList.length === 1) {
+        lastPanPos = null;
+        const singleHand = handsList[0];
+
+        const pinchRatio = getPinchRatio(singleHand);
+        pinchValEl.textContent = pinchRatio.toFixed(2);
+        zoomHandValEl.textContent = 'SINGLE HAND';
+
+        if (lastPinchRatio !== null) {
+          const deltaRatio = pinchRatio - lastPinchRatio;
+          if (Math.abs(deltaRatio) > 0.025) {
+            targetZoom = Math.min(3.8, Math.max(1.0, targetZoom + deltaRatio * 1.45));
+          }
+        }
+        lastPinchRatio = pinchRatio;
+
+        const center = { x: singleHand[9].x, y: singleHand[9].y };
+        if (currentZoom > 1.08 && lastSinglePos !== null) {
+          const dx = -(center.x - lastSinglePos.x) * w * 1.35;
+          const dy = (center.y - lastSinglePos.y) * h * 1.35;
+          targetPanX += dx;
+          targetPanY += dy;
+          clampPan(w, h, targetZoom);
+          panHandValEl.textContent = 'SINGLE PAN';
+        } else {
+          panHandValEl.textContent = 'IDLE';
+        }
+        lastSinglePos = center;
       } else {
-        handStatusEl.textContent = 'SEARCHING';
-        gestureValEl.textContent = 'NONE';
         pinchValEl.textContent = '0.00';
+        zoomHandValEl.textContent = 'IDLE';
+        panHandValEl.textContent = 'IDLE';
         lastPinchRatio = null;
-        lastHandPos = null;
-        openHandFrames = 0;
+        lastPanPos = null;
+        lastSinglePos = null;
       }
 
       ctx.restore();
@@ -335,7 +328,7 @@
     });
 
     hands.setOptions({
-      maxNumHands: 1,
+      maxNumHands: 2,
       modelComplexity: 1,
       minDetectionConfidence: 0.7,
       minTrackingConfidence: 0.65
@@ -351,7 +344,7 @@
     });
 
     camera.start().catch(() => {
-      handStatusEl.textContent = 'CAMERA BLOCKED';
+      handsCountValEl.textContent = 'ERR';
     });
   </script>
 </body>
