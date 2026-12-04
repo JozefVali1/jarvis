@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>J.A.R.V.I.S // HUD v14 (Smooth Scale)</title>
+  <title>J.A.R.V.I.S // HUD v15 (Two-Hand Grab & Scale)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -96,7 +96,7 @@
 </head>
 <body>
   <header>
-    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v14.0</strong></div>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v15.0</strong></div>
     <div class="controls">
       <button id="camBtn">Start kamery</button>
       <button id="centerBtn">Wyśrodkuj aktywny</button>
@@ -114,19 +114,20 @@
     <div id="top-left" class="hud-panel">
       <div>CAM: <span id="camState" class="val">INIT</span></div>
       <div>HANDS: <span id="handsCount" class="val">0</span></div>
-      <div>CAM ZOOM: <span id="camZoomVal" class="val">1.00x (FIXED)</span></div>
       <div>TILE STATE: <span id="grabState" class="val">FREE</span></div>
+      <div>SCALE MODE: <span id="scaleModeVal" class="val">WAITING 2ND HAND</span></div>
     </div>
 
     <div id="top-right" class="hud-panel">
       <div>ACTIVE TILE: <span id="tileVal" class="val">#1 OPTICS</span></div>
       <div>TILE SCALE: <span id="tileScaleVal" class="val">1.00x</span></div>
-      <div>PINCH SPAN: <span id="pinchVal" class="val">0.00</span></div>
+      <div>GRAB PINCH: <span id="grabPinchVal" class="val">0.00</span></div>
+      <div>SCALE SPAN: <span id="scaleSpanVal" class="val">0.00</span></div>
     </div>
 
     <div id="bottom-bar" class="hud-panel">
-      <strong>Zbliż kciuk + wskazujący nad kafelkiem</strong> = Złap i przesuń &nbsp;|&nbsp;
-      <strong>Rozsuń / zsuń te dwa palce</strong> = Powiększ / zmniejsz (auto-snap przy 1.00x)
+      <strong>1. ręka (szczypnij i trzymaj)</strong> = Złap i przesuń (rozewrzyj = puść) &nbsp;|&nbsp;
+      <strong>2. ręka (rozstaw palców)</strong> = Skala (złączone = 1.00x)
     </div>
   </div>
 
@@ -141,9 +142,11 @@
     const camStateEl = document.getElementById('camState');
     const handsCountEl = document.getElementById('handsCount');
     const grabStateEl = document.getElementById('grabState');
+    const scaleModeValEl = document.getElementById('scaleModeVal');
     const tileValEl = document.getElementById('tileVal');
     const tileScaleValEl = document.getElementById('tileScaleVal');
-    const pinchValEl = document.getElementById('pinchVal');
+    const grabPinchValEl = document.getElementById('grabPinchVal');
+    const scaleSpanValEl = document.getElementById('scaleSpanVal');
 
     const camBtn = document.getElementById('camBtn');
     const centerBtn = document.getElementById('centerBtn');
@@ -172,8 +175,7 @@
     let grabbedTileId = null;
     let grabOffsetX = 0;
     let grabOffsetY = 0;
-    let smoothedSpan = null;
-    let lastSpanForScale = null;
+    let smoothedScaleSpan = null;
 
     function getActiveTileObj() {
       return tiles.find(t => t.id === activeTile) || tiles[0];
@@ -206,8 +208,7 @@
     function resetTiles() {
       tiles = createInitialTiles();
       grabbedTileId = null;
-      smoothedSpan = null;
-      lastSpanForScale = null;
+      smoothedScaleSpan = null;
       updateUI();
     }
 
@@ -221,10 +222,10 @@
       locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
     });
     hands.setOptions({
-      maxNumHands: 1,
+      maxNumHands: 2,
       modelComplexity: 1,
-      minDetectionConfidence: 0.7,
-      minTrackingConfidence: 0.65
+      minDetectionConfidence: 0.65,
+      minTrackingConfidence: 0.6
     });
 
     function landmarkToCanvas(lm) {
@@ -234,11 +235,37 @@
       };
     }
 
+    function analyzeHand(lm) {
+      const thumb = landmarkToCanvas(lm[4]);
+      const index = landmarkToCanvas(lm[8]);
+      const wrist = landmarkToCanvas(lm[0]);
+      const middleBase = landmarkToCanvas(lm[9]);
+      const handScale = Math.max(38, Math.hypot(wrist.x - middleBase.x, wrist.y - middleBase.y));
+      const span = Math.hypot(thumb.x - index.x, thumb.y - index.y) / handScale;
+      return {
+        thumb,
+        index,
+        midX: (thumb.x + index.x) / 2,
+        midY: (thumb.y + index.y) / 2,
+        span
+      };
+    }
+
+    // Bezpośrednie mapowanie rozstawu palców drugiej ręki na skalę:
+    // <= 0.34 -> 1.00x (złączone palce), 1.15 -> 2.20x (szeroko rozstawione)
+    function spanToTileScale(span) {
+      const minS = 0.34;
+      const maxS = 1.15;
+      if (span <= minS) return 1.0;
+      const norm = Math.min(1, (span - minS) / (maxS - minS));
+      return 1.0 + norm * 1.2;
+    }
+
     function findHitTile(px, py) {
       const ordered = [...tiles].sort((a, b) => (b.id === activeTile ? 1 : 0) - (a.id === activeTile ? 1 : 0));
       for (const t of ordered) {
-        const hw = (t.bw * t.scale) / 2 + 16;
-        const hh = (t.bh * t.scale) / 2 + 16;
+        const hw = (t.bw * t.scale) / 2 + 18;
+        const hh = (t.bh * t.scale) / 2 + 18;
         if (Math.abs(px - t.cx) <= hw && Math.abs(py - t.cy) <= hh) {
           return t;
         }
@@ -250,75 +277,98 @@
       lastHandLandmarks = results.multiHandLandmarks || [];
       handsCountEl.textContent = String(lastHandLandmarks.length);
 
-      if (lastHandLandmarks.length > 0) {
-        const lm = lastHandLandmarks[0];
-        const thumb = landmarkToCanvas(lm[4]);
-        const index = landmarkToCanvas(lm[8]);
-        const wrist = landmarkToCanvas(lm[0]);
-        const middleBase = landmarkToCanvas(lm[9]);
-        const handScale = Math.max(40, Math.hypot(wrist.x - middleBase.x, wrist.y - middleBase.y));
+      if (lastHandLandmarks.length === 0) {
+        grabbedTileId = null;
+        smoothedScaleSpan = null;
+        grabPinchValEl.textContent = '0.00';
+        scaleSpanValEl.textContent = '0.00';
+        scaleModeValEl.textContent = 'NO HANDS';
+        updateUI();
+        return;
+      }
 
-        const midX = (thumb.x + index.x) / 2;
-        const midY = (thumb.y + index.y) / 2;
+      const analyzed = lastHandLandmarks.map(analyzeHand);
 
-        const rawSpan = Math.hypot(thumb.x - index.x, thumb.y - index.y) / handScale;
-        smoothedSpan = smoothedSpan === null ? rawSpan : smoothedSpan + (rawSpan - smoothedSpan) * 0.3;
-        pinchValEl.textContent = smoothedSpan.toFixed(2);
+      let grabHand = null;
+      let scaleHand = null;
 
-        const isPinched = smoothedSpan < 0.45;
-
-        if (grabbedTileId === null) {
-          if (isPinched) {
-            const hit = findHitTile(midX, midY);
-            if (hit) {
-              grabbedTileId = hit.id;
-              activeTile = hit.id;
-              grabOffsetX = hit.cx - midX;
-              grabOffsetY = hit.cy - midY;
-              lastSpanForScale = smoothedSpan;
-              updateUI();
-            }
+      if (grabbedTileId !== null) {
+        // Wybierz dłoń bliższą złapanemu kafelkowi jako dłoń trzymającą, żeby zamiana kolejności w tablicy nie gubiła chwytu
+        const tile = tiles.find(t => t.id === grabbedTileId);
+        if (tile && analyzed.length >= 2) {
+          const d0 = Math.hypot(analyzed[0].midX - tile.cx, analyzed[0].midY - tile.cy);
+          const d1 = Math.hypot(analyzed[1].midX - tile.cx, analyzed[1].midY - tile.cy);
+          if (d0 <= d1) {
+            grabHand = analyzed[0];
+            scaleHand = analyzed[1];
+          } else {
+            grabHand = analyzed[1];
+            scaleHand = analyzed[0];
           }
         } else {
-          const tile = tiles.find(t => t.id === grabbedTileId);
-          if (tile) {
-            const newX = Math.max(90, Math.min(W - 90, midX + grabOffsetX));
-            const newY = Math.max(85, Math.min(H - 85, midY + grabOffsetY));
-            tile.cx += (newX - tile.cx) * 0.35;
-            tile.cy += (newY - tile.cy) * 0.35;
-
-            if (lastSpanForScale !== null) {
-              const deltaSpan = smoothedSpan - lastSpanForScale;
-              if (Math.abs(deltaSpan) > 0.012) {
-                let nextScale = tile.targetScale + deltaSpan * 0.65;
-                nextScale = Math.max(0.85, Math.min(2.2, nextScale));
-                // Delikatne przyciągnięcie do bazowego 1.00x przy powrocie
-                if (Math.abs(nextScale - 1.0) < 0.045) {
-                  nextScale = 1.0;
-                }
-                tile.targetScale = nextScale;
-                lastSpanForScale = smoothedSpan;
-              }
-            } else {
-              lastSpanForScale = smoothedSpan;
+          grabHand = analyzed[0];
+          scaleHand = analyzed[1] || null;
+        }
+      } else {
+        // Szukamy dłoni ze szczypnięciem (< 0.45) nad którymś kafelkiem
+        for (let i = 0; i < analyzed.length; i++) {
+          if (analyzed[i].span < 0.45) {
+            const hit = findHitTile(analyzed[i].midX, analyzed[i].midY);
+            if (hit) {
+              grabHand = analyzed[i];
+              scaleHand = analyzed.find((_, idx) => idx !== i) || null;
+              grabbedTileId = hit.id;
+              activeTile = hit.id;
+              grabOffsetX = hit.cx - grabHand.midX;
+              grabOffsetY = hit.cy - grabHand.midY;
+              break;
             }
-            updateUI();
           }
+        }
+        if (!grabHand) {
+          grabHand = analyzed[0];
+          scaleHand = analyzed[1] || null;
+        }
+      }
 
-          // Puść kafelek dopiero gdy dłoń wyraźnie otworzy rozstaw (> 1.45)
-          if (smoothedSpan > 1.45) {
-            grabbedTileId = null;
-            lastSpanForScale = null;
-            updateUI();
+      grabPinchValEl.textContent = grabHand.span.toFixed(2);
+
+      if (grabbedTileId !== null) {
+        // Puść kafelek od razu, gdy dłoń łapiąca otworzy palce (> 0.65)
+        if (grabHand.span > 0.65) {
+          grabbedTileId = null;
+          smoothedScaleSpan = null;
+          scaleModeValEl.textContent = 'RELEASED';
+          updateUI();
+          return;
+        }
+
+        const tile = tiles.find(t => t.id === grabbedTileId);
+        if (tile) {
+          const newX = Math.max(90, Math.min(W - 90, grabHand.midX + grabOffsetX));
+          const newY = Math.max(85, Math.min(H - 85, grabHand.midY + grabOffsetY));
+          tile.cx += (newX - tile.cx) * 0.35;
+          tile.cy += (newY - tile.cy) * 0.35;
+
+          if (scaleHand) {
+            smoothedScaleSpan = smoothedScaleSpan === null
+              ? scaleHand.span
+              : smoothedScaleSpan + (scaleHand.span - smoothedScaleSpan) * 0.28;
+            scaleSpanValEl.textContent = smoothedScaleSpan.toFixed(2);
+            tile.targetScale = spanToTileScale(smoothedScaleSpan);
+            scaleModeValEl.textContent = '2ND HAND ACTIVE';
+          } else {
+            scaleSpanValEl.textContent = '0.00';
+            scaleModeValEl.textContent = 'SHOW 2ND HAND';
           }
         }
       } else {
-        pinchValEl.textContent = '0.00';
-        grabbedTileId = null;
-        smoothedSpan = null;
-        lastSpanForScale = null;
-        updateUI();
+        smoothedScaleSpan = null;
+        scaleSpanValEl.textContent = scaleHand ? scaleHand.span.toFixed(2) : '0.00';
+        scaleModeValEl.textContent = 'PINCH TILE TO GRAB';
       }
+
+      updateUI();
     });
 
     async function startCamera() {
@@ -340,9 +390,8 @@
     camBtn.addEventListener('click', startCamera);
 
     function drawSingleTile(t, nowSec) {
-      // Płynne wygładzanie skali w każdej klatce (w górę i w dół)
-      t.scale += (t.targetScale - t.scale) * 0.22;
-      if (Math.abs(t.scale - t.targetScale) < 0.002) {
+      t.scale += (t.targetScale - t.scale) * 0.24;
+      if (Math.abs(t.scale - t.targetScale) < 0.003) {
         t.scale = t.targetScale;
       }
 
@@ -391,9 +440,9 @@
       if (t.kind === 'optics') {
         ctx.fillStyle = '#a5f3fc';
         ctx.font = '10px monospace';
-        ctx.fillText('FIXED CAM : 1.00x', x + 10, y + 40);
-        ctx.fillText(`CENTER    : ${Math.round(t.cx)}, ${Math.round(t.cy)}`, x + 10, y + 56);
-        ctx.fillText(isGrabbed ? 'STATUS    : GRABBED' : 'STATUS    : READY', x + 10, y + 72);
+        ctx.fillText('HAND 1 : PINCH = GRAB', x + 10, y + 40);
+        ctx.fillText(`CENTER : ${Math.round(t.cx)}, ${Math.round(t.cy)}`, x + 10, y + 56);
+        ctx.fillText(isGrabbed ? 'STATE  : GRABBED' : 'STATE  : FREE', x + 10, y + 72);
       } else if (t.kind === 'signal') {
         const barAreaW = t.bw - 24;
         const barStep = barAreaW / waveBars.length;
@@ -407,9 +456,9 @@
       } else {
         ctx.fillStyle = '#a5f3fc';
         ctx.font = '10px monospace';
-        ctx.fillText('PINCH+SPREAD : SCALE', x + 10, y + 40);
-        ctx.fillText('PINCH+MOVE   : DRAG', x + 10, y + 56);
-        ctx.fillText(`SNAP BASE    : 1.00x`, x + 10, y + 72);
+        ctx.fillText('HAND 1 OPEN  : RELEASE', x + 10, y + 40);
+        ctx.fillText('HAND 2 PINCH : 1.00x', x + 10, y + 56);
+        ctx.fillText('HAND 2 OPEN  : 2.20x', x + 10, y + 72);
       }
 
       ctx.restore();
@@ -435,8 +484,8 @@
         ctx.drawImage(videoEl, 0, 0, W, H);
 
         if (showSkeleton) {
-          lastHandLandmarks.forEach((lm) => {
-            drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: '#22d3ee', lineWidth: 2 });
+          lastHandLandmarks.forEach((lm, idx) => {
+            drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: idx === 0 ? '#22d3ee' : '#38bdf8', lineWidth: 2 });
             drawLandmarks(ctx, lm, { color: '#ffffff', lineWidth: 1, radius: 3 });
           });
         }
@@ -448,18 +497,19 @@
         }
       }
 
-      if (lastHandLandmarks.length > 0) {
-        const tPt = landmarkToCanvas(lastHandLandmarks[0][4]);
-        const iPt = landmarkToCanvas(lastHandLandmarks[0][8]);
+      // Linie między kciukiem a wskazującym dla obu dłoni
+      lastHandLandmarks.forEach((lm, idx) => {
+        const tPt = landmarkToCanvas(lm[4]);
+        const iPt = landmarkToCanvas(lm[8]);
         ctx.save();
-        ctx.strokeStyle = grabbedTileId !== null ? '#ffffff' : 'rgba(34, 211, 238, 0.65)';
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = idx === 0 ? '#ffffff' : '#22d3ee';
+        ctx.lineWidth = 1.8;
         ctx.beginPath();
         ctx.moveTo(tPt.x, tPt.y);
         ctx.lineTo(iPt.x, iPt.y);
         ctx.stroke();
         ctx.restore();
-      }
+      });
 
       if (showTiles) {
         const toDraw = [...tiles].sort((a, b) => (a.id === activeTile ? 1 : 0) - (b.id === activeTile ? 1 : 0));
