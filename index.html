@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>J.A.R.V.I.S // HUD v13 (Interactive Tiles)</title>
+  <title>J.A.R.V.I.S // HUD v14 (Smooth Scale)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -96,7 +96,7 @@
 </head>
 <body>
   <header>
-    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v13.0</strong></div>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v14.0</strong></div>
     <div class="controls">
       <button id="camBtn">Start kamery</button>
       <button id="centerBtn">Wyśrodkuj aktywny</button>
@@ -114,19 +114,19 @@
     <div id="top-left" class="hud-panel">
       <div>CAM: <span id="camState" class="val">INIT</span></div>
       <div>HANDS: <span id="handsCount" class="val">0</span></div>
-      <div>CAM ZOOM: <span class="val">1.00x (FIXED)</span></div>
+      <div>CAM ZOOM: <span id="camZoomVal" class="val">1.00x (FIXED)</span></div>
       <div>TILE STATE: <span id="grabState" class="val">FREE</span></div>
     </div>
 
     <div id="top-right" class="hud-panel">
       <div>ACTIVE TILE: <span id="tileVal" class="val">#1 OPTICS</span></div>
       <div>TILE SCALE: <span id="tileScaleVal" class="val">1.00x</span></div>
-      <div>PINCH DIST: <span id="pinchVal" class="val">0.00</span></div>
+      <div>PINCH SPAN: <span id="pinchVal" class="val">0.00</span></div>
     </div>
 
     <div id="bottom-bar" class="hud-panel">
       <strong>Zbliż kciuk + wskazujący nad kafelkiem</strong> = Złap i przesuń &nbsp;|&nbsp;
-      <strong>Rozsuń / zsuń te dwa palce</strong> = Powiększ / zmniejsz kafelek
+      <strong>Rozsuń / zsuń te dwa palce</strong> = Powiększ / zmniejsz (auto-snap przy 1.00x)
     </div>
   </div>
 
@@ -160,12 +160,11 @@
 
     const waveBars = new Array(18).fill(0.35);
 
-    // 3 kafelki ze środkiem (cx, cy), bazowym wymiarem (bw, bh) oraz skalą (scale)
     function createInitialTiles() {
       return [
-        { id: 0, title: 'OPTICS // SENSOR', cx: 145, cy: 175, bw: 195, bh: 112, scale: 1.0, kind: 'optics' },
-        { id: 1, title: 'SIGNAL // ARRAY', cx: 815, cy: 175, bw: 195, bh: 112, scale: 1.0, kind: 'signal' },
-        { id: 2, title: 'SYSTEM // STATUS', cx: 145, cy: 325, bw: 195, bh: 102, scale: 1.0, kind: 'system' },
+        { id: 0, title: 'OPTICS // SENSOR', cx: 145, cy: 175, bw: 195, bh: 112, targetScale: 1.0, scale: 1.0, kind: 'optics' },
+        { id: 1, title: 'SIGNAL // ARRAY', cx: 815, cy: 175, bw: 195, bh: 112, targetScale: 1.0, scale: 1.0, kind: 'signal' },
+        { id: 2, title: 'SYSTEM // STATUS', cx: 145, cy: 325, bw: 195, bh: 102, targetScale: 1.0, scale: 1.0, kind: 'system' },
       ];
     }
 
@@ -173,7 +172,8 @@
     let grabbedTileId = null;
     let grabOffsetX = 0;
     let grabOffsetY = 0;
-    let lastTwoFingerSpan = null;
+    let smoothedSpan = null;
+    let lastSpanForScale = null;
 
     function getActiveTileObj() {
       return tiles.find(t => t.id === activeTile) || tiles[0];
@@ -206,7 +206,8 @@
     function resetTiles() {
       tiles = createInitialTiles();
       grabbedTileId = null;
-      lastTwoFingerSpan = null;
+      smoothedSpan = null;
+      lastSpanForScale = null;
       updateUI();
     }
 
@@ -226,7 +227,6 @@
       minTrackingConfidence: 0.65
     });
 
-    // Współrzędne w odbitym lustrzanie canvasie (0..W, 0..H)
     function landmarkToCanvas(lm) {
       return {
         x: (1 - lm.x) * W,
@@ -235,11 +235,10 @@
     }
 
     function findHitTile(px, py) {
-      // Sprawdzamy od najnowszego / aktywnego na wierzchu
       const ordered = [...tiles].sort((a, b) => (b.id === activeTile ? 1 : 0) - (a.id === activeTile ? 1 : 0));
       for (const t of ordered) {
-        const hw = (t.bw * t.scale) / 2 + 14;
-        const hh = (t.bh * t.scale) / 2 + 14;
+        const hw = (t.bw * t.scale) / 2 + 16;
+        const hh = (t.bh * t.scale) / 2 + 16;
         if (Math.abs(px - t.cx) <= hw && Math.abs(py - t.cy) <= hh) {
           return t;
         }
@@ -255,21 +254,18 @@
         const lm = lastHandLandmarks[0];
         const thumb = landmarkToCanvas(lm[4]);
         const index = landmarkToCanvas(lm[8]);
-        const handScale = Math.max(35, Math.hypot(
-          landmarkToCanvas(lm[0]).x - landmarkToCanvas(lm[9]).x,
-          landmarkToCanvas(lm[0]).y - landmarkToCanvas(lm[9]).y
-        ));
+        const wrist = landmarkToCanvas(lm[0]);
+        const middleBase = landmarkToCanvas(lm[9]);
+        const handScale = Math.max(40, Math.hypot(wrist.x - middleBase.x, wrist.y - middleBase.y));
 
         const midX = (thumb.x + index.x) / 2;
         const midY = (thumb.y + index.y) / 2;
 
-        // Znormalizowany rozstaw dwóch palców (kciuk + wskazujący)
-        const rawSpan = Math.hypot(thumb.x - index.x, thumb.y - index.y);
-        const normSpan = rawSpan / handScale;
-        pinchValEl.textContent = normSpan.toFixed(2);
+        const rawSpan = Math.hypot(thumb.x - index.x, thumb.y - index.y) / handScale;
+        smoothedSpan = smoothedSpan === null ? rawSpan : smoothedSpan + (rawSpan - smoothedSpan) * 0.3;
+        pinchValEl.textContent = smoothedSpan.toFixed(2);
 
-        // Chwyt gdy kciuk i wskazujący są blisko siebie (< 0.42 wielkości dłoni)
-        const isPinched = normSpan < 0.42;
+        const isPinched = smoothedSpan < 0.45;
 
         if (grabbedTileId === null) {
           if (isPinched) {
@@ -279,41 +275,48 @@
               activeTile = hit.id;
               grabOffsetX = hit.cx - midX;
               grabOffsetY = hit.cy - midY;
-              lastTwoFingerSpan = normSpan;
+              lastSpanForScale = smoothedSpan;
               updateUI();
             }
           }
         } else {
           const tile = tiles.find(t => t.id === grabbedTileId);
           if (tile) {
-            // Przesuwanie złapanego kafelka po ekranie
             const newX = Math.max(90, Math.min(W - 90, midX + grabOffsetX));
             const newY = Math.max(85, Math.min(H - 85, midY + grabOffsetY));
             tile.cx += (newX - tile.cx) * 0.35;
             tile.cy += (newY - tile.cy) * 0.35;
 
-            // Powiększanie/zmniejszanie złapanego kafelka rozsuwaniem/zsuwaniem dwóch palców
-            if (lastTwoFingerSpan !== null) {
-              const deltaSpan = normSpan - lastTwoFingerSpan;
-              if (Math.abs(deltaSpan) > 0.025) {
-                tile.scale = Math.max(0.75, Math.min(2.2, tile.scale + deltaSpan * 0.85));
+            if (lastSpanForScale !== null) {
+              const deltaSpan = smoothedSpan - lastSpanForScale;
+              if (Math.abs(deltaSpan) > 0.012) {
+                let nextScale = tile.targetScale + deltaSpan * 0.65;
+                nextScale = Math.max(0.85, Math.min(2.2, nextScale));
+                // Delikatne przyciągnięcie do bazowego 1.00x przy powrocie
+                if (Math.abs(nextScale - 1.0) < 0.045) {
+                  nextScale = 1.0;
+                }
+                tile.targetScale = nextScale;
+                lastSpanForScale = smoothedSpan;
               }
+            } else {
+              lastSpanForScale = smoothedSpan;
             }
-            lastTwoFingerSpan = normSpan;
             updateUI();
           }
 
-          // Puść kafelek, gdy dwa palce wyraźnie się rozewrą (> 0.95) i nie powiększasz już dalej
-          if (normSpan > 1.15) {
+          // Puść kafelek dopiero gdy dłoń wyraźnie otworzy rozstaw (> 1.45)
+          if (smoothedSpan > 1.45) {
             grabbedTileId = null;
-            lastTwoFingerSpan = null;
+            lastSpanForScale = null;
             updateUI();
           }
         }
       } else {
         pinchValEl.textContent = '0.00';
         grabbedTileId = null;
-        lastTwoFingerSpan = null;
+        smoothedSpan = null;
+        lastSpanForScale = null;
         updateUI();
       }
     });
@@ -337,6 +340,12 @@
     camBtn.addEventListener('click', startCamera);
 
     function drawSingleTile(t, nowSec) {
+      // Płynne wygładzanie skali w każdej klatce (w górę i w dół)
+      t.scale += (t.targetScale - t.scale) * 0.22;
+      if (Math.abs(t.scale - t.targetScale) < 0.002) {
+        t.scale = t.targetScale;
+      }
+
       const isSelected = t.id === activeTile;
       const isGrabbed = t.id === grabbedTileId;
 
@@ -398,9 +407,9 @@
       } else {
         ctx.fillStyle = '#a5f3fc';
         ctx.font = '10px monospace';
-        ctx.fillText('TWO-FINGER : SCALE TILE', x + 10, y + 40);
-        ctx.fillText('PINCH+MOVE : DRAG TILE', x + 10, y + 56);
-        ctx.fillText(`ACTIVE ID  : #${t.id + 1}`, x + 10, y + 72);
+        ctx.fillText('PINCH+SPREAD : SCALE', x + 10, y + 40);
+        ctx.fillText('PINCH+MOVE   : DRAG', x + 10, y + 56);
+        ctx.fillText(`SNAP BASE    : 1.00x`, x + 10, y + 72);
       }
 
       ctx.restore();
@@ -419,7 +428,6 @@
       ctx.fillStyle = '#071324';
       ctx.fillRect(0, 0, W, H);
 
-      // Stały obraz z kamery bez zoomu (1.0x)
       if (cameraRunning && videoEl.readyState >= 2) {
         ctx.save();
         ctx.translate(W, 0);
@@ -440,7 +448,6 @@
         }
       }
 
-      // Wskaźnik chwytu między kciukiem a wskazującym
       if (lastHandLandmarks.length > 0) {
         const tPt = landmarkToCanvas(lastHandLandmarks[0][4]);
         const iPt = landmarkToCanvas(lastHandLandmarks[0][8]);
@@ -455,9 +462,10 @@
       }
 
       if (showTiles) {
-        // Najpierw nieaktywne, na wierzchu aktywny / złapany
         const toDraw = [...tiles].sort((a, b) => (a.id === activeTile ? 1 : 0) - (b.id === activeTile ? 1 : 0));
         toDraw.forEach(t => drawSingleTile(t, nowSec));
+        const act = getActiveTileObj();
+        tileScaleValEl.textContent = `${act.scale.toFixed(2)}x`;
       }
 
       requestAnimationFrame(renderLoop);
