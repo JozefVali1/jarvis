@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>J.A.R.V.I.S // HUD v18 (Tile Memory + AI)</title>
+  <title>J.A.R.V.I.S // HUD v19 (Scroll + Auto-Fit + AI Memory)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -15,6 +15,7 @@
       width: 100vw;
       display: flex;
       flex-direction: column;
+      touch-action: none;
     }
     header {
       display: flex;
@@ -90,6 +91,7 @@
       justify-content: center;
       overflow: hidden;
       background: radial-gradient(circle at center, #0c1f38 0%, #040810 80%);
+      touch-action: none;
     }
     video { display: none; }
     canvas {
@@ -97,6 +99,7 @@
       max-height: 100%;
       border: 1px solid rgba(34, 211, 238, 0.35);
       border-radius: 8px;
+      touch-action: none;
     }
     .hud-panel {
       position: absolute;
@@ -125,7 +128,7 @@
 </head>
 <body>
   <header>
-    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // HUD v18.0 (AI + Memory)</strong></div>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // HUD v19.0 (Scroll + AI)</strong></div>
     <div class="controls">
       <button id="camBtn">Start kamery</button>
       <button id="centerBtn">Wyśrodkuj aktywny</button>
@@ -164,8 +167,8 @@
 
     <div id="bottom-bar" class="hud-panel">
       <strong>1. ręka</strong> = Złap i przesuń &nbsp;|&nbsp;
-      <strong>2. ręka</strong> = Skala kafelka &nbsp;|&nbsp;
-      <strong>Każdy kafelek</strong> pamięta swój własny wątek rozmowy
+      <strong>2. ręka</strong> = Skala &nbsp;|&nbsp;
+      <strong>Palec góra–dół</strong> = Przewiń tekst w kafelku
     </div>
   </div>
 
@@ -226,9 +229,9 @@
 
     function createInitialTiles() {
       return [
-        { id: 0, title: 'OPTICS // SENSOR', cx: 150, cy: 175, bw: 215, bh: 122, targetScale: 1.0, scale: 1.0, kind: 'optics', aiTitle: null, aiBody: null, history: [] },
-        { id: 1, title: 'SIGNAL // ARRAY', cx: 810, cy: 175, bw: 215, bh: 122, targetScale: 1.0, scale: 1.0, kind: 'signal', aiTitle: null, aiBody: null, history: [] },
-        { id: 2, title: 'AI // ASSISTANT', cx: 150, cy: 330, bw: 215, bh: 122, targetScale: 1.0, scale: 1.0, kind: 'system', aiTitle: 'AI // MEMORY ON', aiBody: 'Wpisz pytanie u góry,\na kolejne wiadomości będą\npamiętać kontekst kafelka.', history: [] },
+        { id: 0, title: 'OPTICS // SENSOR', cx: 155, cy: 175, bw: 225, bh: 132, targetScale: 1.0, scale: 1.0, kind: 'optics', aiTitle: null, aiBody: null, history: [], scrollY: 0, maxScrollY: 0 },
+        { id: 1, title: 'SIGNAL // ARRAY', cx: 805, cy: 175, bw: 225, bh: 132, targetScale: 1.0, scale: 1.0, kind: 'signal', aiTitle: null, aiBody: null, history: [], scrollY: 0, maxScrollY: 0 },
+        { id: 2, title: 'AI // ASSISTANT', cx: 155, cy: 335, bw: 225, bh: 132, targetScale: 1.0, scale: 1.0, kind: 'system', aiTitle: 'AI // SCROLL READY', aiBody: 'Przeciągnij palcem góra–dół\npo ekranie, aby przewijać\ndłuższy tekst w aktywnym\nkafelku.', history: [], scrollY: 0, maxScrollY: 0 },
       ];
     }
 
@@ -279,6 +282,7 @@
     clearMemBtn.addEventListener('click', () => {
       const act = getActiveTileObj();
       act.history = [];
+      act.scrollY = 0;
       act.aiTitle = `AI // TILE #${act.id + 1}`;
       act.aiBody = 'Pamięć tego kafelka\nzostała wyczyszczona.';
       aiStatusValEl.textContent = 'CLEARED';
@@ -291,6 +295,55 @@
     skeletonBtn.addEventListener('click', () => { showSkeleton = !showSkeleton; updateUI(); });
     resetBtn.addEventListener('click', resetTiles);
 
+    // --- PRZEWIJANIE TEKSTU PALCEM GÓRA–DÓŁ NA IPADZIE ---
+    let touchLastY = null;
+    let touchTargetTile = null;
+
+    function clientPointToCanvas(clientX, clientY) {
+      const rect = canvasEl.getBoundingClientRect();
+      if (!rect.width || !rect.height) return { x: W / 2, y: H / 2 };
+      return {
+        x: ((clientX - rect.left) / rect.width) * W,
+        y: ((clientY - rect.top) / rect.height) * H
+      };
+    }
+
+    canvasEl.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      const tPt = e.touches[0];
+      const pt = clientPointToCanvas(tPt.clientX, tPt.clientY);
+      touchLastY = tPt.clientY;
+
+      // Jeśli dotkniesz konkretnego kafelka, ustaw go jako aktywny do przewijania
+      const hit = findHitTile(pt.x, pt.y);
+      if (hit) {
+        activeTile = hit.id;
+        touchTargetTile = hit;
+        updateUI();
+      } else {
+        touchTargetTile = getActiveTileObj();
+      }
+    }, { passive: true });
+
+    canvasEl.addEventListener('touchmove', (e) => {
+      if (e.touches.length !== 1 || touchLastY === null) return;
+      const tPt = e.touches[0];
+      const dy = tPt.clientY - touchLastY;
+      touchLastY = tPt.clientY;
+
+      const tile = touchTargetTile || getActiveTileObj();
+      if (tile && tile.maxScrollY > 0) {
+        // Przesunięcie palca w górę (dy < 0) przewija tekst w dół (scrollY rośnie)
+        tile.scrollY = Math.max(0, Math.min(tile.maxScrollY, tile.scrollY - dy * 1.4));
+      }
+    }, { passive: true });
+
+    canvasEl.addEventListener('touchend', () => {
+      touchLastY = null;
+      touchTargetTile = null;
+    }, { passive: true });
+
+    // --- KOMUNIKACJA Z WORKEREM ---
     async function askJarvis(promptText) {
       const workerUrl = (webhookInput.value.trim() || DEFAULT_WORKER_URL);
       localStorage.setItem(STORAGE_KEY, workerUrl);
@@ -298,6 +351,7 @@
       const tile = getActiveTileObj();
       askBtn.disabled = true;
       aiStatusValEl.textContent = 'THINKING...';
+      tile.scrollY = 0;
       tile.aiTitle = `JARVIS // TILE #${tile.id + 1}`;
       tile.aiBody = 'Przetwarzanie zapytania...';
       updateUI();
@@ -320,17 +374,18 @@
         const data = await response.json();
         const replyText = String(data.reply || 'Brak odpowiedzi.');
 
-        // Zapisujemy parę tura -> odpowiedź w pamięci konkretnego kafelka (maks. 8 wpisów = 4 wymiany)
         tile.history.push({ role: 'user', text: promptText });
         tile.history.push({ role: 'model', text: replyText });
         if (tile.history.length > 8) {
           tile.history = tile.history.slice(-8);
         }
 
+        tile.scrollY = 0;
         tile.aiTitle = (data.title || `JARVIS // TILE #${tile.id + 1}`).slice(0, 26);
         tile.aiBody = replyText;
         aiStatusValEl.textContent = 'OK';
       } catch (err) {
+        tile.scrollY = 0;
         tile.aiTitle = 'CONN // ERROR';
         tile.aiBody = `Błąd: ${err.message || 'nieznany'}\nSprawdź URL Workera.`;
         aiStatusValEl.textContent = 'ERR';
@@ -348,6 +403,7 @@
       askJarvis(q);
     });
 
+    // --- MEDIAPIPE HANDS ---
     const hands = new Hands({
       locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
     });
@@ -506,7 +562,10 @@
 
     camBtn.addEventListener('click', startCamera);
 
-    function drawWrappedText(text, x, y, maxWidth, lineHeight, maxLines) {
+    // Łamanie tekstu z auto-dopasowaniem czcionki i przewijaniem w pionie
+    function buildWrappedLines(text, maxWidth, fontPx) {
+      ctx.save();
+      ctx.font = `${fontPx}px monospace`;
       const paragraphs = String(text).split('\n');
       const lines = [];
 
@@ -525,10 +584,64 @@
         }
         if (current) lines.push(current);
       }
+      ctx.restore();
+      return lines;
+    }
 
-      lines.slice(0, maxLines).forEach((line, idx) => {
-        ctx.fillText(line, x, y + idx * lineHeight);
+    function drawScrollableText(tile, text, x, y, maxWidth, areaHeight) {
+      // Jeśli tekst jest bardzo długi, lekko zmniejszamy bazową czcionkę (z 10.5px do 8.5px)
+      let fontPx = 10.5;
+      let lineHeight = 13.5;
+      let lines = buildWrappedLines(text, maxWidth, fontPx);
+
+      if (lines.length * lineHeight > areaHeight * 1.45) {
+        fontPx = 9.2;
+        lineHeight = 12;
+        lines = buildWrappedLines(text, maxWidth, fontPx);
+      }
+      if (lines.length * lineHeight > areaHeight * 2.1) {
+        fontPx = 8.4;
+        lineHeight = 11;
+        lines = buildWrappedLines(text, maxWidth, fontPx);
+      }
+
+      const totalTextHeight = lines.length * lineHeight;
+      tile.maxScrollY = Math.max(0, totalTextHeight - areaHeight);
+      tile.scrollY = Math.max(0, Math.min(tile.maxScrollY, tile.scrollY));
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x - 2, y - 2, maxWidth + 4, areaHeight + 4);
+      ctx.clip();
+
+      ctx.fillStyle = '#e0f2fe';
+      ctx.font = `${fontPx}px monospace`;
+
+      lines.forEach((line, idx) => {
+        const ly = y + idx * lineHeight - tile.scrollY;
+        if (ly >= y - lineHeight && ly <= y + areaHeight + lineHeight) {
+          ctx.fillText(line, x, ly);
+        }
       });
+
+      ctx.restore();
+
+      // Pasek przewijania z prawej strony, jeśli tekst nie mieści się w całości
+      if (tile.maxScrollY > 0) {
+        const trackX = x + maxWidth + 4;
+        const trackY = y;
+        const trackH = areaHeight;
+        const thumbH = Math.max(12, (areaHeight / totalTextHeight) * trackH);
+        const scrollRatio = tile.scrollY / tile.maxScrollY;
+        const thumbY = trackY + scrollRatio * (trackH - thumbH);
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(103, 232, 249, 0.18)';
+        ctx.fillRect(trackX, trackY, 3, trackH);
+        ctx.fillStyle = '#22d3ee';
+        ctx.fillRect(trackX, thumbY, 3, thumbH);
+        ctx.restore();
+      }
     }
 
     function drawSingleTile(t, nowSec) {
@@ -581,9 +694,7 @@
       ctx.stroke();
 
       if (t.aiBody) {
-        ctx.fillStyle = '#e0f2fe';
-        ctx.font = '10.5px monospace';
-        drawWrappedText(t.aiBody, x + 10, y + 38, t.bw - 20, 14, 6);
+        drawScrollableText(t, t.aiBody, x + 10, y + 36, t.bw - 26, t.bh - 44);
       } else if (t.kind === 'optics') {
         ctx.fillStyle = '#a5f3fc';
         ctx.font = '10px monospace';
