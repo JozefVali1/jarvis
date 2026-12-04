@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>J.A.R.V.I.S // HUD v16 (LLM + Two-Hand Gestures)</title>
+  <title>J.A.R.V.I.S // HUD v17 (Saved Worker URL)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -79,8 +79,9 @@
     }
     input::placeholder { color: rgba(103, 232, 249, 0.45); }
     input:focus { border-color: #22d3ee; }
-    #webhookInput { width: 250px; }
-    #promptInput { flex: 1; min-width: 200px; }
+    #webhookInput { width: 290px; display: none; }
+    #webhookInput.visible { display: inline-block; }
+    #promptInput { flex: 1; min-width: 220px; }
     #stage {
       position: relative;
       flex: 1;
@@ -124,7 +125,7 @@
 </head>
 <body>
   <header>
-    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // HUD v16.0 (AI)</strong></div>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // HUD v17.0 (AI)</strong></div>
     <div class="controls">
       <button id="camBtn">Start kamery</button>
       <button id="centerBtn">Wyśrodkuj aktywny</button>
@@ -136,7 +137,8 @@
   </header>
 
   <form id="llm-bar">
-    <input id="webhookInput" type="url" placeholder="https://twoj-worker.workers.dev" title="Adres Twojego Cloudflare Workera" />
+    <button id="toggleUrlBtn" type="button" title="Pokaż / ukryj adres Workera">URL</button>
+    <input id="webhookInput" type="url" placeholder="https://twoj-worker.workers.dev" />
     <input id="promptInput" type="text" placeholder="Zapytaj J.A.R.V.I.S. (odpowiedź trafi do aktywnego kafelka)..." />
     <button id="askBtn" type="submit" class="active">Wyślij do kafelka</button>
   </form>
@@ -168,7 +170,8 @@
   <script>
     const W = 960;
     const H = 540;
-    const STORAGE_KEY = 'jarvis_worker_url_v1';
+    const DEFAULT_WORKER_URL = 'https://jarvis-hub-proxy.valijozek.workers.dev';
+    const STORAGE_KEY = 'jarvis_worker_url_v2';
 
     const videoEl = document.getElementById('video');
     const canvasEl = document.getElementById('canvas');
@@ -190,15 +193,24 @@
     const resetBtn = document.getElementById('resetBtn');
 
     const llmBar = document.getElementById('llm-bar');
+    const toggleUrlBtn = document.getElementById('toggleUrlBtn');
     const webhookInput = document.getElementById('webhookInput');
     const promptInput = document.getElementById('promptInput');
     const askBtn = document.getElementById('askBtn');
 
-    // Wczytaj zapisany adres Workera z pamięci przeglądarki
+    // Domyślny URL Workera z możliwością nadpisania w localStorage
     const savedUrl = localStorage.getItem(STORAGE_KEY);
-    if (savedUrl) webhookInput.value = savedUrl;
+    webhookInput.value = savedUrl && savedUrl.trim() ? savedUrl.trim() : DEFAULT_WORKER_URL;
+
+    toggleUrlBtn.addEventListener('click', () => {
+      webhookInput.classList.toggle('visible');
+      toggleUrlBtn.classList.toggle('active', webhookInput.classList.contains('visible'));
+    });
+
     webhookInput.addEventListener('change', () => {
-      localStorage.setItem(STORAGE_KEY, webhookInput.value.trim());
+      const clean = webhookInput.value.trim() || DEFAULT_WORKER_URL;
+      webhookInput.value = clean;
+      localStorage.setItem(STORAGE_KEY, clean);
     });
 
     let showTiles = true;
@@ -266,20 +278,11 @@
     skeletonBtn.addEventListener('click', () => { showSkeleton = !showSkeleton; updateUI(); });
     resetBtn.addEventListener('click', resetTiles);
 
-    // --- KOMUNIKACJA Z CLOUDFLARE WORKER -> GEMINI ---
     async function askJarvis(promptText) {
-      const workerUrl = webhookInput.value.trim();
-      const tile = getActiveTileObj();
-
-      if (!workerUrl) {
-        tile.aiTitle = 'BRAK ADRESU';
-        tile.aiBody = 'Wklej adres swojego\nWorkera (*.workers.dev)\nw pole po lewej.';
-        aiStatusValEl.textContent = 'NO URL';
-        updateUI();
-        return;
-      }
-
+      const workerUrl = (webhookInput.value.trim() || DEFAULT_WORKER_URL);
       localStorage.setItem(STORAGE_KEY, workerUrl);
+
+      const tile = getActiveTileObj();
       askBtn.disabled = true;
       aiStatusValEl.textContent = 'THINKING...';
       tile.aiTitle = `JARVIS // TILE #${tile.id + 1}`;
@@ -322,7 +325,6 @@
       askJarvis(q);
     });
 
-    // --- MEDIAPIPE HANDS (DWIE RĘCE) ---
     const hands = new Hands({
       locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
     });
@@ -481,7 +483,6 @@
 
     camBtn.addEventListener('click', startCamera);
 
-    // Łamanie tekstu wewnątrz kafelka
     function drawWrappedText(text, x, y, maxWidth, lineHeight, maxLines) {
       const paragraphs = String(text).split('\n');
       const lines = [];
@@ -556,7 +557,6 @@
       ctx.lineTo(x + t.bw - 10, y + 23);
       ctx.stroke();
 
-      // Jeśli kafelek ma odpowiedź z AI, wyświetlamy ją z zawijaniem wierszy
       if (t.aiBody) {
         ctx.fillStyle = '#e0f2fe';
         ctx.font = '10.5px monospace';
