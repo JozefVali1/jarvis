@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>JARVIS Gesture HUD</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #060b14;
+      color: #67e8f9;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 16px;
+      border-bottom: 1px solid rgba(103, 232, 249, 0.25);
+      background: rgba(8, 18, 34, 0.85);
+      z-index: 10;
+      font-size: 13px;
+    }
+    .status-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #22d3ee;
+      margin-right: 8px;
+      box-shadow: 0 0 8px #22d3ee;
+    }
+    #stage {
+      position: relative;
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      background: radial-gradient(circle at center, #0c1f38 0%, #050911 75%);
+    }
+    video {
+      display: none;
+    }
+    canvas {
+      max-width: 100%;
+      max-height: 100%;
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      box-shadow: 0 0 30px rgba(34, 211, 238, 0.12);
+      border-radius: 8px;
+    }
+    .hud-panel {
+      position: absolute;
+      background: rgba(8, 22, 42, 0.72);
+      border: 1px solid rgba(103, 232, 249, 0.35);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      backdrop-filter: blur(6px);
+      pointer-events: none;
+    }
+    #top-left { top: 14px; left: 14px; }
+    #top-right { top: 14px; right: 14px; text-align: right; }
+    #bottom-bar {
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      white-space: nowrap;
+    }
+    .val { color: #ffffff; font-weight: bold; }
+    button {
+      background: rgba(34, 211, 238, 0.15);
+      color: #67e8f9;
+      border: 1px solid rgba(34, 211, 238, 0.5);
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button:active { background: rgba(34, 211, 238, 0.35); }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+  <header>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD</strong></div>
+    <button id="resetBtn">Reset Zoom (1.0x)</button>
+  </header>
+
+  <div id="stage">
+    <video id="video" playsinline></video>
+    <canvas id="canvas" width="960" height="540"></canvas>
+
+    <div id="top-left" class="hud-panel">
+      <div>HAND TRACKING: <span id="handStatus" class="val">WAITING</span></div>
+      <div>ZOOM LEVEL: <span id="zoomVal" class="val">1.00x</span></div>
+    </div>
+
+    <div id="top-right" class="hud-panel">
+      <div>PINCH DIST: <span id="pinchVal" class="val">0.00</span></div>
+      <div>MODE: <span class="val">VIEWPORT ZOOM</span></div>
+    </div>
+
+    <div id="bottom-bar" class="hud-panel">
+      Rozsuń lub zsuń <strong>kciuk i palec wskazujący</strong>, aby przybliżać i oddalać obraz
+    </div>
+  </div>
+
+  <script>
+    const videoEl = document.getElementById('video');
+    const canvasEl = document.getElementById('canvas');
+    const ctx = canvasEl.getContext('2d');
+    const handStatusEl = document.getElementById('handStatus');
+    const zoomValEl = document.getElementById('zoomVal');
+    const pinchValEl = document.getElementById('pinchVal');
+    const resetBtn = document.getElementById('resetBtn');
+
+    let targetZoom = 1.0;
+    let currentZoom = 1.0;
+    let lastPinchDist = null;
+
+    resetBtn.addEventListener('click', () => {
+      targetZoom = 1.0;
+      lastPinchDist = null;
+    });
+
+    function drawHudOverlay(w, h) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.65)';
+      ctx.lineWidth = 2;
+      const pad = 24;
+      const arm = 22;
+
+      // Narożniki HUD
+      const corners = [
+        [pad, pad, 1, 1],
+        [w - pad, pad, -1, 1],
+        [pad, h - pad, 1, -1],
+        [w - pad, h - pad, -1, -1],
+      ];
+      for (const [x, y, dx, dy] of corners) {
+        ctx.beginPath();
+        ctx.moveTo(x + dx * arm, y);
+        ctx.lineTo(x, y);
+        ctx.lineTo(x, y + dy * arm);
+        ctx.stroke();
+      }
+
+      // Celownik na środku
+      ctx.strokeStyle = 'rgba(103, 232, 249, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(w / 2, h / 2, 42, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function onResults(results) {
+      const w = canvasEl.width;
+      const h = canvasEl.height;
+
+      // Płynne wygładzanie przybliżenia
+      currentZoom += (targetZoom - currentZoom) * 0.18;
+      zoomValEl.textContent = `${currentZoom.toFixed(2)}x`;
+
+      ctx.clearRect(0, 0, w, h);
+
+      if (results.image) {
+        ctx.save();
+        // Lustrzane odbicie jak w kamerce + zoom względem środka
+        ctx.translate(w / 2, h / 2);
+        ctx.scale(-currentZoom, currentZoom);
+        ctx.translate(-w / 2, -h / 2);
+        ctx.drawImage(results.image, 0, 0, w, h);
+        ctx.restore();
+      }
+
+      if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        handStatusEl.textContent = 'ACTIVE';
+        const lm = results.multiHandLandmarks[0];
+        const thumbTip = lm[4];
+        const indexTip = lm[8];
+
+        const dx = thumbTip.x - indexTip.x;
+        const dy = thumbTip.y - indexTip.y;
+        const dist = Math.hypot(dx, dy);
+        pinchValEl.textContent = dist.toFixed(2);
+
+        if (lastPinchDist !== null) {
+          const delta = dist - lastPinchDist;
+          if (Math.abs(delta) > 0.008) {
+            targetZoom = Math.min(3.5, Math.max(1.0, targetZoom + delta * 6.5));
+          }
+        }
+        lastPinchDist = dist;
+
+        // Rysowanie punktów dłoni w odbiciu lustrzanym
+        ctx.save();
+        ctx.translate(w, 0);
+        ctx.scale(-1, 1);
+        drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: '#22d3ee', lineWidth: 2 });
+        drawLandmarks(ctx, lm, { color: '#ffffff', lineWidth: 1, radius: 3 });
+        ctx.restore();
+      } else {
+        handStatusEl.textContent = 'SEARCHING';
+        pinchValEl.textContent = '0.00';
+        lastPinchDist = null;
+      }
+
+      drawHudOverlay(w, h);
+    }
+
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.65,
+      minTrackingConfidence: 0.6
+    });
+    hands.onResults(onResults);
+
+    const camera = new Camera(videoEl, {
+      onFrame: async () => {
+        await hands.send({ image: videoEl });
+      },
+      width: 960,
+      height: 540
+    });
+
+    camera.start().catch(() => {
+      handStatusEl.textContent = 'CAMERA BLOCKED';
+    });
+  </script>
+</body>
+</html>
