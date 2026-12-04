@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>J.A.R.V.I.S // HUD v4 (Floating Tiles)</title>
+  <title>J.A.R.V.I.S // HUD v5 (Controlled)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -104,8 +104,9 @@
 </head>
 <body>
   <header>
-    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v4.0</strong></div>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v5.0</strong></div>
     <div class="controls">
+      <button id="lockZoomBtn">Zoom: UNLOCKED</button>
       <button id="tilesBtn" class="active">Kafelki: ON</button>
       <button id="nextTileBtn">Następny kafelek</button>
       <button id="skeletonBtn" class="active">Szkielet: ON</button>
@@ -124,15 +125,14 @@
     </div>
 
     <div id="top-right" class="hud-panel">
-      <div>ZOOM HAND: <span id="zoomHandVal" class="val">IDLE</span></div>
-      <div>PAN HAND: <span id="panHandVal" class="val">IDLE</span></div>
+      <div>ACTION: <span id="actionVal" class="val">STANDBY</span></div>
+      <div>SWIPE METER: <span id="swipeVal" class="val">0%</span></div>
       <div>PINCH: <span id="pinchVal" class="val">0.00</span></div>
     </div>
 
     <div id="bottom-bar" class="hud-panel">
-      <strong>Szczypnięcie</strong> = Zoom &nbsp;|&nbsp;
-      <strong>Ruch dłoni</strong> = Przesuwanie &nbsp;|&nbsp;
-      <strong>Szybki ruch w bok (2 dłonie)</strong> = Przełącz kafelek
+      <strong>Rozstaw kciuka i wskazującego</strong> = Poziom zoomu (zatrzymaj palce, by utrzymać) &nbsp;|&nbsp;
+      <strong>Przeciągnij dłoń w bok (~35% kadru)</strong> = Następny kafelek
     </div>
   </div>
 
@@ -144,15 +144,17 @@
     const handsCountValEl = document.getElementById('handsCountVal');
     const zoomValEl = document.getElementById('zoomVal');
     const activeTileValEl = document.getElementById('activeTileVal');
-    const zoomHandValEl = document.getElementById('zoomHandVal');
-    const panHandValEl = document.getElementById('panHandVal');
+    const actionValEl = document.getElementById('actionVal');
+    const swipeValEl = document.getElementById('swipeVal');
     const pinchValEl = document.getElementById('pinchVal');
 
+    const lockZoomBtn = document.getElementById('lockZoomBtn');
     const tilesBtn = document.getElementById('tilesBtn');
     const nextTileBtn = document.getElementById('nextTileBtn');
     const skeletonBtn = document.getElementById('skeletonBtn');
     const resetBtn = document.getElementById('resetBtn');
 
+    let zoomLocked = false;
     let showTiles = true;
     let showSkeleton = true;
     let activeTileIndex = 0;
@@ -164,14 +166,13 @@
     let currentPanX = 0;
     let currentPanY = 0;
 
-    let lastPinchRatio = null;
-    let lastPanPos = null;
-    let lastSinglePos = null;
+    let smoothedPinch = null;
+    let swipeAnchorX = null;
     let swipeCooldown = 0;
+    let lastPanPos = null;
 
     const zoomHistory = new Array(36).fill(1.0);
     const waveBars = new Array(18).fill(0.35);
-
     const tileNames = ['#1 OPTICS', '#2 SIGNAL', '#3 SYSTEM'];
 
     function updateActiveTileLabel() {
@@ -187,10 +188,16 @@
       targetZoom = 1.0;
       targetPanX = 0;
       targetPanY = 0;
-      lastPinchRatio = null;
+      smoothedPinch = null;
+      swipeAnchorX = null;
       lastPanPos = null;
-      lastSinglePos = null;
     }
+
+    lockZoomBtn.addEventListener('click', () => {
+      zoomLocked = !zoomLocked;
+      lockZoomBtn.textContent = `Zoom: ${zoomLocked ? 'LOCKED' : 'UNLOCKED'}`;
+      lockZoomBtn.classList.toggle('active', zoomLocked);
+    });
 
     tilesBtn.addEventListener('click', () => {
       showTiles = !showTiles;
@@ -209,9 +216,18 @@
     resetBtn.addEventListener('click', resetView);
 
     function getPinchRatio(lm) {
-      const handScale = Math.max(0.05, Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y));
+      const handScale = Math.max(0.06, Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y));
       const pinchDist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
       return pinchDist / handScale;
+    }
+
+    // Mapuje rozstaw palców (ok. 0.25 = złączone, 1.15 = szeroko rozstawione) na zoom 1.0x - 2.8x
+    function pinchToZoom(ratio) {
+      const minR = 0.25;
+      const maxR = 1.15;
+      const clamped = Math.max(minR, Math.min(maxR, ratio));
+      const norm = (clamped - minR) / (maxR - minR);
+      return 1.0 + norm * 1.8;
     }
 
     function clampPan(w, h, zoom) {
@@ -223,7 +239,7 @@
 
     function drawTileBox(x, y, w, h, title, isActive) {
       ctx.save();
-      ctx.fillStyle = isActive ? 'rgba(8, 28, 52, 0.72)' : 'rgba(6, 18, 34, 0.56)';
+      ctx.fillStyle = isActive ? 'rgba(8, 28, 52, 0.74)' : 'rgba(6, 18, 34, 0.56)';
       ctx.strokeStyle = isActive ? 'rgba(34, 211, 238, 0.95)' : 'rgba(103, 232, 249, 0.35)';
       ctx.lineWidth = isActive ? 2.2 : 1.2;
 
@@ -232,12 +248,10 @@
       ctx.fill();
       ctx.stroke();
 
-      // Nagłówek kafelka
       ctx.fillStyle = isActive ? '#ffffff' : '#67e8f9';
       ctx.font = 'bold 11px monospace';
       ctx.fillText(title, x + 10, y + 17);
 
-      // Cienka linia pod nagłówkiem
       ctx.strokeStyle = 'rgba(103, 232, 249, 0.22)';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -250,11 +264,10 @@
     function drawFloatingTiles(timeSec) {
       if (!showTiles) return;
 
-      const floatY1 = Math.sin(timeSec * 1.8) * 4;
-      const floatY2 = Math.cos(timeSec * 1.5) * 4;
+      const floatY1 = Math.sin(timeSec * 1.8) * 3;
+      const floatY2 = Math.cos(timeSec * 1.5) * 3;
       const floatY3 = Math.sin(timeSec * 1.2 + 1.0) * 3;
 
-      // Kafelek 1: Wykres liniowy ZOOM w czasie
       const t1x = 46, t1y = 115 + floatY1, t1w = 195, t1h = 112;
       drawTileBox(t1x, t1y, t1w, t1h, 'OPTICS // ZOOM GRAPH', activeTileIndex === 0);
 
@@ -264,7 +277,7 @@
       ctx.beginPath();
       zoomHistory.forEach((zVal, idx) => {
         const px = t1x + 12 + (idx / (zoomHistory.length - 1)) * (t1w - 24);
-        const norm = Math.min(1, Math.max(0, (zVal - 1.0) / 2.8));
+        const norm = Math.min(1, Math.max(0, (zVal - 1.0) / 1.8));
         const py = t1y + t1h - 14 - norm * (t1h - 46);
         if (idx === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
@@ -272,10 +285,9 @@
       ctx.stroke();
       ctx.fillStyle = '#bae6fd';
       ctx.font = '10px monospace';
-      ctx.fillText(`PEAK: ${Math.max(...zoomHistory).toFixed(2)}x`, t1x + 12, t1y + t1h - 6);
+      ctx.fillText(`CURRENT: ${currentZoom.toFixed(2)}x`, t1x + 12, t1y + t1h - 6);
       ctx.restore();
 
-      // Kafelek 2: Wykres słupkowy sygnału / pulsu
       const t2x = 718, t2y = 115 + floatY2, t2w = 195, t2h = 112;
       drawTileBox(t2x, t2y, t2w, t2h, 'SIGNAL // PULSE ARRAY', activeTileIndex === 1);
 
@@ -291,16 +303,15 @@
       });
       ctx.restore();
 
-      // Kafelek 3: Status modułów
       const t3x = 46, t3y = 260 + floatY3, t3w = 195, t3h = 98;
       drawTileBox(t3x, t3y, t3w, t3h, 'SYS // DIAGNOSTICS', activeTileIndex === 2);
 
       ctx.save();
       ctx.font = '11px monospace';
       ctx.fillStyle = '#a5f3fc';
-      ctx.fillText('VISION CORE : ONLINE', t3x + 12, t3y + 42);
-      ctx.fillText('DUAL HAND   : READY', t3x + 12, t3y + 60);
-      ctx.fillText(`HUD TILES   : ${tileNames[activeTileIndex]}`, t3x + 12, t3y + 78);
+      ctx.fillText(`ZOOM LOCK   : ${zoomLocked ? 'ON' : 'OFF'}`, t3x + 12, t3y + 42);
+      ctx.fillText('SWIPE STEP  : 35% WIDTH', t3x + 12, t3y + 60);
+      ctx.fillText(`ACTIVE      : ${tileNames[activeTileIndex]}`, t3x + 12, t3y + 78);
       ctx.restore();
     }
 
@@ -334,14 +345,14 @@
 
       if (swipeCooldown > 0) swipeCooldown--;
 
-      currentZoom += (targetZoom - currentZoom) * 0.16;
+      currentZoom += (targetZoom - currentZoom) * 0.14;
       if (currentZoom < 1.02) {
         targetPanX = 0;
         targetPanY = 0;
       }
       clampPan(w, h, currentZoom);
-      currentPanX += (targetPanX - currentPanX) * 0.18;
-      currentPanY += (targetPanY - currentPanY) * 0.18;
+      currentPanX += (targetPanX - currentPanX) * 0.16;
+      currentPanY += (targetPanY - currentPanY) * 0.16;
 
       zoomHistory.push(currentZoom);
       zoomHistory.shift();
@@ -375,83 +386,69 @@
         }
       });
 
-      if (handsList.length === 2) {
-        lastSinglePos = null;
-        const zoomHand = handsList[0];
-        const panHand = handsList[1];
+      if (handsList.length > 0) {
+        // Dłoń 0 odpowiada za bezpośredni, stabilny poziom zoomu (chyba że zablokowany)
+        const primaryHand = handsList[0];
+        const rawPinch = getPinchRatio(primaryHand);
+        smoothedPinch = smoothedPinch === null ? rawPinch : smoothedPinch + (rawPinch - smoothedPinch) * 0.25;
+        pinchValEl.textContent = smoothedPinch.toFixed(2);
 
-        const pinchRatio = getPinchRatio(zoomHand);
-        pinchValEl.textContent = pinchRatio.toFixed(2);
-        zoomHandValEl.textContent = 'PINCH ZOOM';
-
-        if (lastPinchRatio !== null) {
-          const deltaRatio = pinchRatio - lastPinchRatio;
-          if (Math.abs(deltaRatio) > 0.025) {
-            targetZoom = Math.min(3.5, Math.max(1.0, targetZoom + deltaRatio * 1.45));
-          }
-        }
-        lastPinchRatio = pinchRatio;
-
-        const panCenter = { x: panHand[9].x, y: panHand[9].y };
-        if (lastPanPos !== null) {
-          const rawDx = -(panCenter.x - lastPanPos.x);
-          const rawDy = panCenter.y - lastPanPos.y;
-
-          // Szybki ruch w bok przełącza aktywny kafelek (z blokadą, żeby nie przeskakiwał co klatkę)
-          if (swipeCooldown === 0 && Math.abs(rawDx) > 0.09) {
-            nextTile();
-            swipeCooldown = 28;
-            panHandValEl.textContent = 'TILE SWITCH';
-          } else if (currentZoom > 1.05) {
-            targetPanX += rawDx * w * 1.35;
-            targetPanY += rawDy * h * 1.35;
-            clampPan(w, h, targetZoom);
-            panHandValEl.textContent = 'PANNING';
+        if (!zoomLocked) {
+          const mappedZoom = pinchToZoom(smoothedPinch);
+          // Martwa strefa przy samej bazie, żeby obraz nie drżał
+          if (Math.abs(mappedZoom - targetZoom) > 0.03) {
+            targetZoom = mappedZoom;
+            actionValEl.textContent = 'ZOOM SET';
           } else {
-            panHandValEl.textContent = 'READY';
+            actionValEl.textContent = 'ZOOM HOLD';
           }
-        }
-        lastPanPos = panCenter;
-      } else if (handsList.length === 1) {
-        lastPanPos = null;
-        const singleHand = handsList[0];
-
-        const pinchRatio = getPinchRatio(singleHand);
-        pinchValEl.textContent = pinchRatio.toFixed(2);
-        zoomHandValEl.textContent = 'SINGLE HAND';
-
-        if (lastPinchRatio !== null) {
-          const deltaRatio = pinchRatio - lastPinchRatio;
-          if (Math.abs(deltaRatio) > 0.025) {
-            targetZoom = Math.min(3.5, Math.max(1.0, targetZoom + deltaRatio * 1.45));
-          }
-        }
-        lastPinchRatio = pinchRatio;
-
-        const center = { x: singleHand[9].x, y: singleHand[9].y };
-        if (currentZoom > 1.08 && lastSinglePos !== null) {
-          const dx = -(center.x - lastSinglePos.x) * w * 1.35;
-          const dy = (center.y - lastSinglePos.y) * h * 1.35;
-          targetPanX += dx;
-          targetPanY += dy;
-          clampPan(w, h, targetZoom);
-          panHandValEl.textContent = 'SINGLE PAN';
         } else {
-          panHandValEl.textContent = 'IDLE';
+          actionValEl.textContent = 'ZOOM LOCKED';
         }
-        lastSinglePos = center;
+
+        // Druga dłoń (lub pierwsza, gdy jest tylko jedna przy zoomie > 1.2x) do gestu przełączenia kafelka i przesuwania
+        const controlHand = handsList.length >= 2 ? handsList[1] : primaryHand;
+        const cx = controlHand[9].x;
+        const cy = controlHand[9].y;
+
+        if (swipeAnchorX === null) {
+          swipeAnchorX = cx;
+        }
+        // W lustrze przesunięcie w prawo na ekranie to spadek x w znormalizowanych współrzędnych
+        const dispX = Math.abs(swipeAnchorX - cx);
+        const swipePct = Math.min(100, Math.round((dispX / 0.35) * 100));
+        swipeValEl.textContent = `${swipePct}%`;
+
+        if (swipeCooldown === 0 && dispX >= 0.35) {
+          nextTile();
+          swipeCooldown = 35;
+          swipeAnchorX = cx;
+          actionValEl.textContent = 'TILE SWITCHED';
+          swipeValEl.textContent = '100%';
+        }
+
+        // Przesuwanie powiększonego widoku tylko gdy mamy 2 dłonie i zoom > 1.15x
+        if (handsList.length >= 2 && currentZoom > 1.15 && lastPanPos !== null) {
+          const dx = -(cx - lastPanPos.x) * w * 1.1;
+          const dy = (cy - lastPanPos.y) * h * 1.1;
+          if (Math.hypot(dx, dy) > 2) {
+            targetPanX += dx;
+            targetPanY += dy;
+            clampPan(w, h, targetZoom);
+          }
+        }
+        lastPanPos = { x: cx, y: cy };
       } else {
+        actionValEl.textContent = 'STANDBY';
+        swipeValEl.textContent = '0%';
         pinchValEl.textContent = '0.00';
-        zoomHandValEl.textContent = 'IDLE';
-        panHandValEl.textContent = 'IDLE';
-        lastPinchRatio = null;
+        smoothedPinch = null;
+        swipeAnchorX = null;
         lastPanPos = null;
-        lastSinglePos = null;
       }
 
       ctx.restore();
 
-      // Kafelki rysujemy w przestrzeni ekranu, żeby zawsze były czytelne, ale reagowały na zoom/stan
       drawFloatingTiles(nowSec);
       drawHudOverlay(w, h);
     }
