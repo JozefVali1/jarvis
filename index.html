@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>J.A.R.V.I.S // HUD v15 (Two-Hand Grab & Scale)</title>
+  <title>J.A.R.V.I.S // HUD v16 (LLM + Two-Hand Gestures)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -20,9 +20,9 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 10px 16px;
+      padding: 8px 14px;
       border-bottom: 1px solid rgba(103, 232, 249, 0.25);
-      background: rgba(8, 18, 34, 0.9);
+      background: rgba(8, 18, 34, 0.94);
       z-index: 10;
       font-size: 13px;
       gap: 8px;
@@ -37,12 +37,12 @@
       margin-right: 8px;
       box-shadow: 0 0 8px #22d3ee;
     }
-    .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
     button {
       background: rgba(34, 211, 238, 0.14);
       color: #67e8f9;
       border: 1px solid rgba(34, 211, 238, 0.45);
-      padding: 6px 11px;
+      padding: 5px 10px;
       border-radius: 6px;
       font-family: inherit;
       font-size: 12px;
@@ -53,6 +53,34 @@
       color: #ffffff;
       border-color: #22d3ee;
     }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    #llm-bar {
+      display: flex;
+      gap: 8px;
+      padding: 7px 14px;
+      background: rgba(6, 15, 28, 0.92);
+      border-bottom: 1px solid rgba(103, 232, 249, 0.2);
+      align-items: center;
+      flex-wrap: wrap;
+      z-index: 10;
+    }
+    input {
+      background: rgba(10, 26, 48, 0.9);
+      color: #ffffff;
+      border: 1px solid rgba(103, 232, 249, 0.4);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-family: inherit;
+      font-size: 12px;
+      outline: none;
+    }
+    input::placeholder { color: rgba(103, 232, 249, 0.45); }
+    input:focus { border-color: #22d3ee; }
+    #webhookInput { width: 250px; }
+    #promptInput { flex: 1; min-width: 200px; }
     #stage {
       position: relative;
       flex: 1;
@@ -74,15 +102,15 @@
       background: rgba(7, 20, 38, 0.78);
       border: 1px solid rgba(103, 232, 249, 0.35);
       border-radius: 8px;
-      padding: 9px 12px;
-      font-size: 12px;
+      padding: 8px 11px;
+      font-size: 11px;
       line-height: 1.45;
       pointer-events: none;
     }
-    #top-left { top: 12px; left: 12px; }
-    #top-right { top: 12px; right: 12px; text-align: right; }
+    #top-left { top: 10px; left: 10px; }
+    #top-right { top: 10px; right: 10px; text-align: right; }
     #bottom-bar {
-      bottom: 12px;
+      bottom: 10px;
       left: 50%;
       transform: translateX(-50%);
       white-space: nowrap;
@@ -96,7 +124,7 @@
 </head>
 <body>
   <header>
-    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v15.0</strong></div>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // HUD v16.0 (AI)</strong></div>
     <div class="controls">
       <button id="camBtn">Start kamery</button>
       <button id="centerBtn">Wyśrodkuj aktywny</button>
@@ -107,6 +135,12 @@
     </div>
   </header>
 
+  <form id="llm-bar">
+    <input id="webhookInput" type="url" placeholder="https://twoj-worker.workers.dev" title="Adres Twojego Cloudflare Workera" />
+    <input id="promptInput" type="text" placeholder="Zapytaj J.A.R.V.I.S. (odpowiedź trafi do aktywnego kafelka)..." />
+    <button id="askBtn" type="submit" class="active">Wyślij do kafelka</button>
+  </form>
+
   <div id="stage">
     <video id="video" playsinline muted></video>
     <canvas id="canvas" width="960" height="540"></canvas>
@@ -115,25 +149,26 @@
       <div>CAM: <span id="camState" class="val">INIT</span></div>
       <div>HANDS: <span id="handsCount" class="val">0</span></div>
       <div>TILE STATE: <span id="grabState" class="val">FREE</span></div>
-      <div>SCALE MODE: <span id="scaleModeVal" class="val">WAITING 2ND HAND</span></div>
+      <div>SCALE MODE: <span id="scaleModeVal" class="val">WAITING</span></div>
     </div>
 
     <div id="top-right" class="hud-panel">
       <div>ACTIVE TILE: <span id="tileVal" class="val">#1 OPTICS</span></div>
       <div>TILE SCALE: <span id="tileScaleVal" class="val">1.00x</span></div>
-      <div>GRAB PINCH: <span id="grabPinchVal" class="val">0.00</span></div>
-      <div>SCALE SPAN: <span id="scaleSpanVal" class="val">0.00</span></div>
+      <div>AI STATUS: <span id="aiStatusVal" class="val">READY</span></div>
     </div>
 
     <div id="bottom-bar" class="hud-panel">
-      <strong>1. ręka (szczypnij i trzymaj)</strong> = Złap i przesuń (rozewrzyj = puść) &nbsp;|&nbsp;
-      <strong>2. ręka (rozstaw palców)</strong> = Skala (złączone = 1.00x)
+      <strong>1. ręka (szczypnij i trzymaj)</strong> = Złap i przesuń &nbsp;|&nbsp;
+      <strong>2. ręka (rozstaw palców)</strong> = Skala kafelka &nbsp;|&nbsp;
+      <strong>Pasek u góry</strong> = Zapytanie do Gemini
     </div>
   </div>
 
   <script>
     const W = 960;
     const H = 540;
+    const STORAGE_KEY = 'jarvis_worker_url_v1';
 
     const videoEl = document.getElementById('video');
     const canvasEl = document.getElementById('canvas');
@@ -145,8 +180,7 @@
     const scaleModeValEl = document.getElementById('scaleModeVal');
     const tileValEl = document.getElementById('tileVal');
     const tileScaleValEl = document.getElementById('tileScaleVal');
-    const grabPinchValEl = document.getElementById('grabPinchVal');
-    const scaleSpanValEl = document.getElementById('scaleSpanVal');
+    const aiStatusValEl = document.getElementById('aiStatusVal');
 
     const camBtn = document.getElementById('camBtn');
     const centerBtn = document.getElementById('centerBtn');
@@ -154,6 +188,18 @@
     const tileBtn = document.getElementById('tileBtn');
     const skeletonBtn = document.getElementById('skeletonBtn');
     const resetBtn = document.getElementById('resetBtn');
+
+    const llmBar = document.getElementById('llm-bar');
+    const webhookInput = document.getElementById('webhookInput');
+    const promptInput = document.getElementById('promptInput');
+    const askBtn = document.getElementById('askBtn');
+
+    // Wczytaj zapisany adres Workera z pamięci przeglądarki
+    const savedUrl = localStorage.getItem(STORAGE_KEY);
+    if (savedUrl) webhookInput.value = savedUrl;
+    webhookInput.addEventListener('change', () => {
+      localStorage.setItem(STORAGE_KEY, webhookInput.value.trim());
+    });
 
     let showTiles = true;
     let showSkeleton = true;
@@ -165,9 +211,9 @@
 
     function createInitialTiles() {
       return [
-        { id: 0, title: 'OPTICS // SENSOR', cx: 145, cy: 175, bw: 195, bh: 112, targetScale: 1.0, scale: 1.0, kind: 'optics' },
-        { id: 1, title: 'SIGNAL // ARRAY', cx: 815, cy: 175, bw: 195, bh: 112, targetScale: 1.0, scale: 1.0, kind: 'signal' },
-        { id: 2, title: 'SYSTEM // STATUS', cx: 145, cy: 325, bw: 195, bh: 102, targetScale: 1.0, scale: 1.0, kind: 'system' },
+        { id: 0, title: 'OPTICS // SENSOR', cx: 150, cy: 175, bw: 215, bh: 122, targetScale: 1.0, scale: 1.0, kind: 'optics', aiTitle: null, aiBody: null },
+        { id: 1, title: 'SIGNAL // ARRAY', cx: 810, cy: 175, bw: 215, bh: 122, targetScale: 1.0, scale: 1.0, kind: 'signal', aiTitle: null, aiBody: null },
+        { id: 2, title: 'AI // ASSISTANT', cx: 150, cy: 330, bw: 215, bh: 122, targetScale: 1.0, scale: 1.0, kind: 'system', aiTitle: 'AI // READY', aiBody: 'Wpisz pytanie u góry,\na odpowiedź pojawi się\nw aktywnym kafelku.' },
       ];
     }
 
@@ -188,7 +234,8 @@
       skeletonBtn.classList.toggle('active', showSkeleton);
 
       const act = getActiveTileObj();
-      tileValEl.textContent = `#${act.id + 1} ${act.title.split(' ')[0]}`;
+      const label = act.aiTitle || act.title;
+      tileValEl.textContent = `#${act.id + 1} ${label.split(' ')[0]}`;
       tileScaleValEl.textContent = `${act.scale.toFixed(2)}x`;
       grabStateEl.textContent = grabbedTileId !== null ? `GRABBED #${grabbedTileId + 1}` : 'FREE';
     }
@@ -209,6 +256,7 @@
       tiles = createInitialTiles();
       grabbedTileId = null;
       smoothedScaleSpan = null;
+      aiStatusValEl.textContent = 'READY';
       updateUI();
     }
 
@@ -218,6 +266,63 @@
     skeletonBtn.addEventListener('click', () => { showSkeleton = !showSkeleton; updateUI(); });
     resetBtn.addEventListener('click', resetTiles);
 
+    // --- KOMUNIKACJA Z CLOUDFLARE WORKER -> GEMINI ---
+    async function askJarvis(promptText) {
+      const workerUrl = webhookInput.value.trim();
+      const tile = getActiveTileObj();
+
+      if (!workerUrl) {
+        tile.aiTitle = 'BRAK ADRESU';
+        tile.aiBody = 'Wklej adres swojego\nWorkera (*.workers.dev)\nw pole po lewej.';
+        aiStatusValEl.textContent = 'NO URL';
+        updateUI();
+        return;
+      }
+
+      localStorage.setItem(STORAGE_KEY, workerUrl);
+      askBtn.disabled = true;
+      aiStatusValEl.textContent = 'THINKING...';
+      tile.aiTitle = `JARVIS // TILE #${tile.id + 1}`;
+      tile.aiBody = 'Przetwarzanie zapytania...';
+      updateUI();
+
+      try {
+        const response = await fetch(workerUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt: promptText,
+            tileId: tile.id
+          })
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+        tile.aiTitle = (data.title || `JARVIS // TILE #${tile.id + 1}`).slice(0, 26);
+        tile.aiBody = String(data.reply || 'Brak odpowiedzi.');
+        aiStatusValEl.textContent = 'OK';
+      } catch (err) {
+        tile.aiTitle = 'CONN // ERROR';
+        tile.aiBody = `Błąd: ${err.message || 'nieznany'}\nSprawdź URL Workera.`;
+        aiStatusValEl.textContent = 'ERR';
+      } finally {
+        askBtn.disabled = false;
+        updateUI();
+      }
+    }
+
+    llmBar.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const q = promptInput.value.trim();
+      if (!q) return;
+      promptInput.value = '';
+      askJarvis(q);
+    });
+
+    // --- MEDIAPIPE HANDS (DWIE RĘCE) ---
     const hands = new Hands({
       locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
     });
@@ -251,14 +356,12 @@
       };
     }
 
-    // Bezpośrednie mapowanie rozstawu palców drugiej ręki na skalę:
-    // <= 0.34 -> 1.00x (złączone palce), 1.15 -> 2.20x (szeroko rozstawione)
     function spanToTileScale(span) {
       const minS = 0.34;
       const maxS = 1.15;
       if (span <= minS) return 1.0;
       const norm = Math.min(1, (span - minS) / (maxS - minS));
-      return 1.0 + norm * 1.2;
+      return 1.0 + norm * 1.25;
     }
 
     function findHitTile(px, py) {
@@ -280,20 +383,16 @@
       if (lastHandLandmarks.length === 0) {
         grabbedTileId = null;
         smoothedScaleSpan = null;
-        grabPinchValEl.textContent = '0.00';
-        scaleSpanValEl.textContent = '0.00';
         scaleModeValEl.textContent = 'NO HANDS';
         updateUI();
         return;
       }
 
       const analyzed = lastHandLandmarks.map(analyzeHand);
-
       let grabHand = null;
       let scaleHand = null;
 
       if (grabbedTileId !== null) {
-        // Wybierz dłoń bliższą złapanemu kafelkowi jako dłoń trzymającą, żeby zamiana kolejności w tablicy nie gubiła chwytu
         const tile = tiles.find(t => t.id === grabbedTileId);
         if (tile && analyzed.length >= 2) {
           const d0 = Math.hypot(analyzed[0].midX - tile.cx, analyzed[0].midY - tile.cy);
@@ -310,7 +409,6 @@
           scaleHand = analyzed[1] || null;
         }
       } else {
-        // Szukamy dłoni ze szczypnięciem (< 0.45) nad którymś kafelkiem
         for (let i = 0; i < analyzed.length; i++) {
           if (analyzed[i].span < 0.45) {
             const hit = findHitTile(analyzed[i].midX, analyzed[i].midY);
@@ -331,10 +429,7 @@
         }
       }
 
-      grabPinchValEl.textContent = grabHand.span.toFixed(2);
-
       if (grabbedTileId !== null) {
-        // Puść kafelek od razu, gdy dłoń łapiąca otworzy palce (> 0.65)
         if (grabHand.span > 0.65) {
           grabbedTileId = null;
           smoothedScaleSpan = null;
@@ -345,7 +440,7 @@
 
         const tile = tiles.find(t => t.id === grabbedTileId);
         if (tile) {
-          const newX = Math.max(90, Math.min(W - 90, grabHand.midX + grabOffsetX));
+          const newX = Math.max(95, Math.min(W - 95, grabHand.midX + grabOffsetX));
           const newY = Math.max(85, Math.min(H - 85, grabHand.midY + grabOffsetY));
           tile.cx += (newX - tile.cx) * 0.35;
           tile.cy += (newY - tile.cy) * 0.35;
@@ -354,17 +449,14 @@
             smoothedScaleSpan = smoothedScaleSpan === null
               ? scaleHand.span
               : smoothedScaleSpan + (scaleHand.span - smoothedScaleSpan) * 0.28;
-            scaleSpanValEl.textContent = smoothedScaleSpan.toFixed(2);
             tile.targetScale = spanToTileScale(smoothedScaleSpan);
             scaleModeValEl.textContent = '2ND HAND ACTIVE';
           } else {
-            scaleSpanValEl.textContent = '0.00';
             scaleModeValEl.textContent = 'SHOW 2ND HAND';
           }
         }
       } else {
         smoothedScaleSpan = null;
-        scaleSpanValEl.textContent = scaleHand ? scaleHand.span.toFixed(2) : '0.00';
         scaleModeValEl.textContent = 'PINCH TILE TO GRAB';
       }
 
@@ -389,6 +481,32 @@
 
     camBtn.addEventListener('click', startCamera);
 
+    // Łamanie tekstu wewnątrz kafelka
+    function drawWrappedText(text, x, y, maxWidth, lineHeight, maxLines) {
+      const paragraphs = String(text).split('\n');
+      const lines = [];
+
+      for (const para of paragraphs) {
+        const words = para.split(/\s+/);
+        let current = '';
+        for (const w of words) {
+          if (!w) continue;
+          const test = current ? `${current} ${w}` : w;
+          if (ctx.measureText(test).width <= maxWidth) {
+            current = test;
+          } else {
+            if (current) lines.push(current);
+            current = w;
+          }
+        }
+        if (current) lines.push(current);
+      }
+
+      lines.slice(0, maxLines).forEach((line, idx) => {
+        ctx.fillText(line, x, y + idx * lineHeight);
+      });
+    }
+
     function drawSingleTile(t, nowSec) {
       t.scale += (t.targetScale - t.scale) * 0.24;
       if (Math.abs(t.scale - t.targetScale) < 0.003) {
@@ -406,10 +524,10 @@
       const y = -t.bh / 2;
 
       ctx.fillStyle = isGrabbed
-        ? 'rgba(14, 42, 74, 0.86)'
+        ? 'rgba(14, 42, 74, 0.88)'
         : isSelected
-          ? 'rgba(8, 28, 52, 0.78)'
-          : 'rgba(6, 18, 34, 0.62)';
+          ? 'rgba(8, 28, 52, 0.80)'
+          : 'rgba(6, 18, 34, 0.64)';
       ctx.strokeStyle = isGrabbed
         ? '#ffffff'
         : isSelected
@@ -422,9 +540,10 @@
       ctx.fill();
       ctx.stroke();
 
+      const headerText = t.aiTitle || t.title;
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 11px monospace';
-      ctx.fillText(t.title, x + 10, y + 17);
+      ctx.fillText(headerText, x + 10, y + 17);
 
       ctx.fillStyle = '#67e8f9';
       ctx.font = '10px monospace';
@@ -437,7 +556,12 @@
       ctx.lineTo(x + t.bw - 10, y + 23);
       ctx.stroke();
 
-      if (t.kind === 'optics') {
+      // Jeśli kafelek ma odpowiedź z AI, wyświetlamy ją z zawijaniem wierszy
+      if (t.aiBody) {
+        ctx.fillStyle = '#e0f2fe';
+        ctx.font = '10.5px monospace';
+        drawWrappedText(t.aiBody, x + 10, y + 38, t.bw - 20, 14, 6);
+      } else if (t.kind === 'optics') {
         ctx.fillStyle = '#a5f3fc';
         ctx.font = '10px monospace';
         ctx.fillText('HAND 1 : PINCH = GRAB', x + 10, y + 40);
@@ -453,12 +577,6 @@
           ctx.fillStyle = isSelected ? '#22d3ee' : 'rgba(56, 189, 248, 0.65)';
           ctx.fillRect(bx, by, Math.max(3, barStep - 2), bh);
         });
-      } else {
-        ctx.fillStyle = '#a5f3fc';
-        ctx.font = '10px monospace';
-        ctx.fillText('HAND 1 OPEN  : RELEASE', x + 10, y + 40);
-        ctx.fillText('HAND 2 PINCH : 1.00x', x + 10, y + 56);
-        ctx.fillText('HAND 2 OPEN  : 2.20x', x + 10, y + 72);
       }
 
       ctx.restore();
@@ -497,7 +615,6 @@
         }
       }
 
-      // Linie między kciukiem a wskazującym dla obu dłoni
       lastHandLandmarks.forEach((lm, idx) => {
         const tPt = landmarkToCanvas(lm[4]);
         const iPt = landmarkToCanvas(lm[8]);
