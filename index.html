@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>J.A.R.V.I.S // HUD v11</title>
+  <title>J.A.R.V.I.S // HUD v12 (Gestures + 3 Tiles)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -27,6 +27,15 @@
       font-size: 13px;
       gap: 8px;
       flex-wrap: wrap;
+    }
+    .status-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #22d3ee;
+      margin-right: 8px;
+      box-shadow: 0 0 8px #22d3ee;
     }
     .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     button {
@@ -72,6 +81,14 @@
     }
     #top-left { top: 12px; left: 12px; }
     #top-right { top: 12px; right: 12px; text-align: right; }
+    #bottom-bar {
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      white-space: nowrap;
+      text-align: center;
+      font-size: 11px;
+    }
     .val { color: #ffffff; font-weight: bold; }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
@@ -79,13 +96,13 @@
 </head>
 <body>
   <header>
-    <div><strong>J.A.R.V.I.S // VISION HUD v11</strong></div>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v12.0</strong></div>
     <div class="controls">
       <button id="camBtn">Start kamery</button>
-      <button id="micBtn">Mikrofon: OFF</button>
       <button id="lockBtn">Zoom: UNLOCKED</button>
       <button id="tilesBtn" class="active">Kafelki: ON</button>
       <button id="tileBtn">Następny kafelek</button>
+      <button id="skeletonBtn" class="active">Szkielet: ON</button>
       <button id="resetBtn">Reset (1.0x)</button>
     </div>
   </header>
@@ -99,14 +116,17 @@
       <div>HANDS: <span id="handsCount" class="val">0</span></div>
       <div>ZOOM: <span id="zoomVal" class="val">1.00x</span></div>
       <div>LOCK: <span id="lockVal" class="val">UNLOCKED</span></div>
-      <div>TILE: <span id="tileVal" class="val">#1 OPTICS</span></div>
     </div>
 
     <div id="top-right" class="hud-panel">
-      <div>MIC: <span id="micState" class="val">OFF</span></div>
-      <div>ERR: <span id="errVal" class="val">NONE</span></div>
-      <div>HEARD: <span id="heardVal" class="val">-</span></div>
-      <div>CMD: <span id="cmdVal" class="val">NONE</span></div>
+      <div>ACTIVE TILE: <span id="tileVal" class="val">#1 OPTICS</span></div>
+      <div>SWITCH ZONE: <span id="zoneVal" class="val">OUT</span></div>
+      <div>SWITCH HOLD: <span id="holdVal" class="val">0%</span></div>
+    </div>
+
+    <div id="bottom-bar" class="hud-panel">
+      <strong>Kciuk + wskazujący</strong> = Zoom &nbsp;|&nbsp;
+      <strong>Trzymaj dłoń w górnej strefie (linia)</strong> = Przełącz kafelek
     </div>
   </div>
 
@@ -120,39 +140,47 @@
     const zoomValEl = document.getElementById('zoomVal');
     const lockValEl = document.getElementById('lockVal');
     const tileValEl = document.getElementById('tileVal');
-    const micStateEl = document.getElementById('micState');
-    const errValEl = document.getElementById('errVal');
-    const heardValEl = document.getElementById('heardVal');
-    const cmdValEl = document.getElementById('cmdVal');
+    const zoneValEl = document.getElementById('zoneVal');
+    const holdValEl = document.getElementById('holdVal');
 
     const camBtn = document.getElementById('camBtn');
-    const micBtn = document.getElementById('micBtn');
     const lockBtn = document.getElementById('lockBtn');
     const tilesBtn = document.getElementById('tilesBtn');
     const tileBtn = document.getElementById('tileBtn');
+    const skeletonBtn = document.getElementById('skeletonBtn');
     const resetBtn = document.getElementById('resetBtn');
 
     let zoomLocked = false;
     let showTiles = true;
+    let showSkeleton = true;
     let activeTile = 0;
+
     let targetZoom = 1.0;
     let currentZoom = 1.0;
     let smoothedPinch = null;
-    let switchHold = 0;
-    let switchArmed = true;
+
+    let switchHold = 0;     // 0.0 -> 1.0
+    let switchArmed = true;   // po przełączeniu wymaga wyjścia ze strefy
     let lastHandLandmarks = [];
     let cameraRunning = false;
 
     const tiles = ['#1 OPTICS', '#2 SIGNAL', '#3 SYSTEM'];
-    const zoomHist = new Array(32).fill(1.0);
+    const zoomHist = new Array(36).fill(1.0);
+    const waveBars = new Array(18).fill(0.35);
 
     function updateUI() {
       lockBtn.textContent = `Zoom: ${zoomLocked ? 'LOCKED' : 'UNLOCKED'}`;
       lockBtn.classList.toggle('active', zoomLocked);
       lockValEl.textContent = zoomLocked ? 'LOCKED' : 'UNLOCKED';
+
       tilesBtn.textContent = `Kafelki: ${showTiles ? 'ON' : 'OFF'}`;
       tilesBtn.classList.toggle('active', showTiles);
+
+      skeletonBtn.textContent = `Szkielet: ${showSkeleton ? 'ON' : 'OFF'}`;
+      skeletonBtn.classList.toggle('active', showSkeleton);
+
       tileValEl.textContent = tiles[activeTile];
+      holdValEl.textContent = `${Math.round(switchHold * 100)}%`;
     }
 
     function nextTile() {
@@ -171,81 +199,9 @@
     lockBtn.addEventListener('click', () => { zoomLocked = !zoomLocked; updateUI(); });
     tilesBtn.addEventListener('click', () => { showTiles = !showTiles; updateUI(); });
     tileBtn.addEventListener('click', nextTile);
+    skeletonBtn.addEventListener('click', () => { showSkeleton = !showSkeleton; updateUI(); });
     resetBtn.addEventListener('click', resetAll);
 
-    // --- KOMENDY GŁOSOWE ---
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    let recognition = null;
-    let micWanted = false;
-    let lastCmdAt = 0;
-
-    function runCmd(name, fn) {
-      const now = Date.now();
-      if (now - lastCmdAt < 700) return;
-      lastCmdAt = now;
-      cmdValEl.textContent = name;
-      fn();
-    }
-
-    function parseSpeech(raw) {
-      const t = (raw || '').toLowerCase().trim();
-      if (!t) return;
-      heardValEl.textContent = t.slice(0, 22);
-
-      if (t.includes('odblokuj') || t.includes('unlock')) {
-        runCmd('UNLOCK ZOOM', () => { zoomLocked = false; updateUI(); });
-      } else if (t.includes('zablokuj') || t.includes('blokuj') || t.includes('lock')) {
-        runCmd('LOCK ZOOM', () => { zoomLocked = true; updateUI(); });
-      } else if (t.includes('reset') || t.includes('wyzeruj') || t.includes('wróć') || t.includes('wroc')) {
-        runCmd('RESET ZOOM', resetAll);
-      } else if (t.includes('kafelek') || t.includes('kafelki') || t.includes('dalej') || t.includes('następn') || t.includes('nastepn') || t.includes('next')) {
-        runCmd('NEXT TILE', nextTile);
-      } else if (t.includes('ukryj') || t.includes('wyłącz') || t.includes('wylacz')) {
-        runCmd('TILES OFF', () => { showTiles = false; updateUI(); });
-      } else if (t.includes('pokaż') || t.includes('pokaz') || t.includes('włącz') || t.includes('wlacz')) {
-        runCmd('TILES ON', () => { showTiles = true; updateUI(); });
-      }
-    }
-
-    if (SpeechRec) {
-      recognition = new SpeechRec();
-      recognition.lang = 'pl-PL';
-      recognition.continuous = false;
-      recognition.interimResults = true;
-      recognition.onstart = () => { micStateEl.textContent = 'LISTENING'; micBtn.classList.add('active'); micBtn.textContent = 'Mikrofon: ON'; };
-      recognition.onresult = (ev) => {
-        const res = ev.results[ev.results.length - 1];
-        parseSpeech(res[0].transcript);
-      };
-      recognition.onerror = (e) => { errValEl.textContent = e.error || 'ERR'; };
-      recognition.onend = () => {
-        if (micWanted) {
-          setTimeout(() => { if (micWanted) { try { recognition.start(); } catch (_) {} } }, 250);
-        } else {
-          micStateEl.textContent = 'OFF';
-          micBtn.classList.remove('active');
-          micBtn.textContent = 'Mikrofon: OFF';
-        }
-      };
-    } else {
-      micStateEl.textContent = 'N/A';
-    }
-
-    micBtn.addEventListener('click', () => {
-      if (!recognition) return;
-      micWanted = !micWanted;
-      if (micWanted) {
-        micStateEl.textContent = 'STARTING';
-        try { recognition.start(); } catch (_) { errValEl.textContent = 'MIC_ERR'; }
-      } else {
-        try { recognition.stop(); } catch (_) {}
-        micStateEl.textContent = 'OFF';
-        micBtn.classList.remove('active');
-        micBtn.textContent = 'Mikrofon: OFF';
-      }
-    });
-
-    // --- MEDIAPIPE HANDS ---
     const hands = new Hands({
       locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
     });
@@ -272,6 +228,7 @@
       handsCountEl.textContent = String(lastHandLandmarks.length);
 
       if (lastHandLandmarks.length > 0) {
+        // Niższa dłoń (większe y) steruje zoomem; wyższa dłoń (lub druga) steruje przełączaniem kafelka
         const sorted = [...lastHandLandmarks].sort((a, b) => b[9].y - a[9].y);
         const zoomHand = sorted[0];
         const switchHand = sorted.length >= 2 ? sorted[1] : sorted[0];
@@ -283,28 +240,33 @@
           if (Math.abs(z - targetZoom) > 0.03) targetZoom = z;
         }
 
-        if (switchHand[9].y < 0.34) {
-          if (switchArmed) {
-            switchHold = Math.min(1, switchHold + 1 / 18);
-            if (switchHold >= 1) {
-              nextTile();
-              switchHold = 0;
-              switchArmed = false;
-            }
-          }
-        } else {
+        // Górna strefa przełączania: środek dłoni powyżej 34% wysokości kadru (y < 0.34)
+        const inZone = switchHand[9].y < 0.34;
+        zoneValEl.textContent = inZone ? (switchArmed ? 'IN ZONE' : 'RELEASE') : 'OUT';
+
+        if (!inZone) {
           switchArmed = true;
           switchHold = Math.max(0, switchHold - 0.14);
+        } else if (switchArmed) {
+          switchHold = Math.min(1, switchHold + 1 / 16);
+          if (switchHold >= 1) {
+            nextTile();
+            switchHold = 0;
+            switchArmed = false;
+            zoneValEl.textContent = 'SWITCHED';
+          }
         }
       } else {
         smoothedPinch = null;
         switchHold = Math.max(0, switchHold - 0.15);
+        zoneValEl.textContent = 'OUT';
       }
+
+      holdValEl.textContent = `${Math.round(switchHold * 100)}%`;
     });
 
     async function startCamera() {
       camStateEl.textContent = 'ASKING';
-      errValEl.textContent = 'NONE';
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 540 } },
@@ -315,21 +277,92 @@
         cameraRunning = true;
         camStateEl.textContent = 'LIVE';
       } catch (err) {
-        camStateEl.textContent = 'DENIED/ERR';
-        errValEl.textContent = (err && err.name) ? err.name : 'CAM_ERR';
+        camStateEl.textContent = (err && err.name) ? err.name : 'ERR';
       }
     }
 
     camBtn.addEventListener('click', startCamera);
 
+    function drawTileBox(x, y, w, h, title, isActive) {
+      ctx.save();
+      ctx.fillStyle = isActive ? 'rgba(8, 28, 52, 0.76)' : 'rgba(6, 18, 34, 0.56)';
+      ctx.strokeStyle = isActive ? 'rgba(34, 211, 238, 0.95)' : 'rgba(103, 232, 249, 0.35)';
+      ctx.lineWidth = isActive ? 2.2 : 1.2;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isActive ? '#ffffff' : '#67e8f9';
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText(title, x + 10, y + 17);
+
+      ctx.strokeStyle = 'rgba(103, 232, 249, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x + 10, y + 23);
+      ctx.lineTo(x + w - 10, y + 23);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawTiles(nowSec) {
+      if (!showTiles) return;
+
+      const t1x = 46, t1y = 120, t1w = 195, t1h = 110;
+      drawTileBox(t1x, t1y, t1w, t1h, 'OPTICS // ZOOM GRAPH', activeTile === 0);
+      ctx.save();
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      zoomHist.forEach((zVal, idx) => {
+        const px = t1x + 12 + (idx / (zoomHist.length - 1)) * (t1w - 24);
+        const py = t1y + t1h - 14 - Math.min(1, Math.max(0, (zVal - 1.0) / 1.8)) * (t1h - 46);
+        if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+      ctx.restore();
+
+      const t2x = 718, t2y = 120, t2w = 195, t2h = 110;
+      drawTileBox(t2x, t2y, t2w, t2h, 'SIGNAL // PULSE ARRAY', activeTile === 1);
+      ctx.save();
+      const barAreaW = t2w - 24;
+      const barStep = barAreaW / waveBars.length;
+      waveBars.forEach((amp, i) => {
+        const bh = Math.max(6, amp * (t2h - 46));
+        const bx = t2x + 12 + i * barStep;
+        const by = t2y + t2h - 14 - bh;
+        ctx.fillStyle = activeTile === 1 ? '#22d3ee' : 'rgba(56, 189, 248, 0.65)';
+        ctx.fillRect(bx, by, Math.max(3, barStep - 2), bh);
+      });
+      ctx.restore();
+
+      const t3x = 46, t3y = 250, t3w = 195, t3h = 98;
+      drawTileBox(t3x, t3y, t3w, t3h, 'SYS // DIAGNOSTICS', activeTile === 2);
+      ctx.save();
+      ctx.font = '11px monospace';
+      ctx.fillStyle = '#a5f3fc';
+      ctx.fillText(`ZOOM LOCK : ${zoomLocked ? 'ON' : 'OFF'}`, t3x + 12, t3y + 42);
+      ctx.fillText(`HOLD      : ${Math.round(switchHold * 100)}%`, t3x + 12, t3y + 60);
+      ctx.fillText(`ACTIVE    : ${tiles[activeTile]}`, t3x + 12, t3y + 78);
+      ctx.restore();
+    }
+
     let busyFrame = false;
     function renderLoop() {
       const w = canvasEl.width;
       const h = canvasEl.height;
+      const nowSec = performance.now() / 1000;
+
       currentZoom += (targetZoom - currentZoom) * 0.14;
       zoomValEl.textContent = `${currentZoom.toFixed(2)}x`;
       zoomHist.push(currentZoom);
       zoomHist.shift();
+
+      for (let i = 0; i < waveBars.length; i++) {
+        const targetBar = 0.25 + 0.65 * Math.abs(Math.sin(nowSec * 2.2 + i * 0.55));
+        waveBars[i] += (targetBar - waveBars[i]) * 0.15;
+      }
 
       ctx.clearRect(0, 0, w, h);
       ctx.fillStyle = '#071324';
@@ -342,10 +375,12 @@
         ctx.translate(-w / 2, -h / 2);
         ctx.drawImage(videoEl, 0, 0, w, h);
 
-        lastHandLandmarks.forEach((lm, idx) => {
-          drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: idx === 0 ? '#22d3ee' : '#38bdf8', lineWidth: 2 / currentZoom });
-          drawLandmarks(ctx, lm, { color: '#ffffff', lineWidth: 1 / currentZoom, radius: 3 / currentZoom });
-        });
+        if (showSkeleton) {
+          lastHandLandmarks.forEach((lm, idx) => {
+            drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: idx === 0 ? '#22d3ee' : '#38bdf8', lineWidth: 2 / currentZoom });
+            drawLandmarks(ctx, lm, { color: '#ffffff', lineWidth: 1 / currentZoom, radius: 3 / currentZoom });
+          });
+        }
         ctx.restore();
 
         if (!busyFrame) {
@@ -354,37 +389,37 @@
         }
       }
 
-      if (showTiles) {
-        ctx.save();
-        ctx.fillStyle = 'rgba(8, 28, 52, 0.72)';
-        ctx.strokeStyle = 'rgba(34, 211, 238, 0.85)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.roundRect(44, 130, 190, 105, 8);
-        ctx.fill();
-        ctx.stroke();
+      // Linia górnej strefy przełączania kafelka
+      const zoneY = h * 0.34;
+      ctx.save();
+      ctx.strokeStyle = switchHold > 0 ? 'rgba(34, 211, 238, 0.75)' : 'rgba(103, 232, 249, 0.22)';
+      ctx.setLineDash([6, 6]);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(40, zoneY);
+      ctx.lineTo(w - 40, zoneY);
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 11px monospace';
-        ctx.fillText('OPTICS // ZOOM', 54, 148);
-        ctx.strokeStyle = '#22d3ee';
-        ctx.beginPath();
-        zoomHist.forEach((zv, i) => {
-          const px = 54 + (i / (zoomHist.length - 1)) * 170;
-          const py = 222 - Math.min(1, Math.max(0, (zv - 1) / 1.8)) * 55;
-          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-        });
-        ctx.stroke();
-        ctx.restore();
-      }
+      ctx.fillStyle = 'rgba(165, 243, 252, 0.75)';
+      ctx.font = '10px monospace';
+      ctx.fillText('TILE SWITCH ZONE (HOLD ABOVE LINE)', 46, zoneY - 6);
 
       if (switchHold > 0) {
-        ctx.save();
+        const barW = 220;
+        const barH = 8;
+        const bx = (w - barW) / 2;
+        const by = 16;
+        ctx.fillStyle = 'rgba(7, 20, 38, 0.85)';
+        ctx.fillRect(bx, by, barW, barH);
         ctx.fillStyle = '#22d3ee';
-        ctx.fillRect((w - 200) / 2, 16, 200 * switchHold, 8);
-        ctx.restore();
+        ctx.fillRect(bx, by, barW * switchHold, barH);
+        ctx.strokeStyle = 'rgba(103, 232, 249, 0.7)';
+        ctx.strokeRect(bx, by, barW, barH);
       }
+      ctx.restore();
 
+      drawTiles(nowSec);
       requestAnimationFrame(renderLoop);
     }
 
