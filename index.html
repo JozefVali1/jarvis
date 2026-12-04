@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>J.A.R.V.I.S // HUD v5 (Controlled)</title>
+  <title>J.A.R.V.I.S // HUD v6 (Hold Switch)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -104,7 +104,7 @@
 </head>
 <body>
   <header>
-    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v5.0</strong></div>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // VISION HUD v6.0</strong></div>
     <div class="controls">
       <button id="lockZoomBtn">Zoom: UNLOCKED</button>
       <button id="tilesBtn" class="active">Kafelki: ON</button>
@@ -126,13 +126,13 @@
 
     <div id="top-right" class="hud-panel">
       <div>ACTION: <span id="actionVal" class="val">STANDBY</span></div>
-      <div>SWIPE METER: <span id="swipeVal" class="val">0%</span></div>
+      <div>SWITCH HOLD: <span id="holdVal" class="val">0%</span></div>
       <div>PINCH: <span id="pinchVal" class="val">0.00</span></div>
     </div>
 
     <div id="bottom-bar" class="hud-panel">
-      <strong>Rozstaw kciuka i wskazującego</strong> = Poziom zoomu (zatrzymaj palce, by utrzymać) &nbsp;|&nbsp;
-      <strong>Przeciągnij dłoń w bok (~35% kadru)</strong> = Następny kafelek
+      <strong>Kciuk + wskazujący</strong> = Poziom zoomu &nbsp;|&nbsp;
+      <strong>Przytrzymaj dłoń w górnej strefie kadru (~0,65s)</strong> = Następny kafelek
     </div>
   </div>
 
@@ -145,7 +145,7 @@
     const zoomValEl = document.getElementById('zoomVal');
     const activeTileValEl = document.getElementById('activeTileVal');
     const actionValEl = document.getElementById('actionVal');
-    const swipeValEl = document.getElementById('swipeVal');
+    const holdValEl = document.getElementById('holdVal');
     const pinchValEl = document.getElementById('pinchVal');
 
     const lockZoomBtn = document.getElementById('lockZoomBtn');
@@ -167,9 +167,8 @@
     let currentPanY = 0;
 
     let smoothedPinch = null;
-    let swipeAnchorX = null;
-    let swipeCooldown = 0;
-    let lastPanPos = null;
+    let switchHoldProgress = 0; // 0.0 -> 1.0
+    let switchArmed = true;     // wymaga wyjścia z górnej strefy po przełączeniu
 
     const zoomHistory = new Array(36).fill(1.0);
     const waveBars = new Array(18).fill(0.35);
@@ -189,8 +188,8 @@
       targetPanX = 0;
       targetPanY = 0;
       smoothedPinch = null;
-      swipeAnchorX = null;
-      lastPanPos = null;
+      switchHoldProgress = 0;
+      switchArmed = true;
     }
 
     lockZoomBtn.addEventListener('click', () => {
@@ -221,20 +220,12 @@
       return pinchDist / handScale;
     }
 
-    // Mapuje rozstaw palców (ok. 0.25 = złączone, 1.15 = szeroko rozstawione) na zoom 1.0x - 2.8x
     function pinchToZoom(ratio) {
       const minR = 0.25;
       const maxR = 1.15;
       const clamped = Math.max(minR, Math.min(maxR, ratio));
       const norm = (clamped - minR) / (maxR - minR);
       return 1.0 + norm * 1.8;
-    }
-
-    function clampPan(w, h, zoom) {
-      const maxPanX = ((zoom - 1) * w) / 2;
-      const maxPanY = ((zoom - 1) * h) / 2;
-      targetPanX = Math.max(-maxPanX, Math.min(maxPanX, targetPanX));
-      targetPanY = Math.max(-maxPanY, Math.min(maxPanY, targetPanY));
     }
 
     function drawTileBox(x, y, w, h, title, isActive) {
@@ -310,13 +301,39 @@
       ctx.font = '11px monospace';
       ctx.fillStyle = '#a5f3fc';
       ctx.fillText(`ZOOM LOCK   : ${zoomLocked ? 'ON' : 'OFF'}`, t3x + 12, t3y + 42);
-      ctx.fillText('SWIPE STEP  : 35% WIDTH', t3x + 12, t3y + 60);
+      ctx.fillText(`SWITCH HOLD : ${Math.round(switchHoldProgress * 100)}%`, t3x + 12, t3y + 60);
       ctx.fillText(`ACTIVE      : ${tileNames[activeTileIndex]}`, t3x + 12, t3y + 78);
       ctx.restore();
     }
 
     function drawHudOverlay(w, h) {
       ctx.save();
+
+      // Delikatna linia górnej strefy przełączania kafelka (y = 0.34 kadru)
+      const zoneY = h * 0.34;
+      ctx.strokeStyle = switchHoldProgress > 0 ? 'rgba(34, 211, 238, 0.55)' : 'rgba(103, 232, 249, 0.14)';
+      ctx.setLineDash([6, 6]);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(40, zoneY);
+      ctx.lineTo(w - 40, zoneY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Pasek ładowania gestu przełączania kafelka na środku u góry
+      if (switchHoldProgress > 0) {
+        const barW = 220;
+        const barH = 8;
+        const bx = (w - barW) / 2;
+        const by = 18;
+        ctx.fillStyle = 'rgba(7, 20, 38, 0.85)';
+        ctx.fillRect(bx, by, barW, barH);
+        ctx.fillStyle = '#22d3ee';
+        ctx.fillRect(bx, by, barW * switchHoldProgress, barH);
+        ctx.strokeStyle = 'rgba(103, 232, 249, 0.6)';
+        ctx.strokeRect(bx, by, barW, barH);
+      }
+
       ctx.strokeStyle = 'rgba(34, 211, 238, 0.7)';
       ctx.lineWidth = 2;
       const pad = 20;
@@ -343,14 +360,11 @@
       const h = canvasEl.height;
       const nowSec = performance.now() / 1000;
 
-      if (swipeCooldown > 0) swipeCooldown--;
-
       currentZoom += (targetZoom - currentZoom) * 0.14;
       if (currentZoom < 1.02) {
         targetPanX = 0;
         targetPanY = 0;
       }
-      clampPan(w, h, currentZoom);
       currentPanX += (targetPanX - currentPanX) * 0.16;
       currentPanY += (targetPanY - currentPanY) * 0.16;
 
@@ -387,15 +401,17 @@
       });
 
       if (handsList.length > 0) {
-        // Dłoń 0 odpowiada za bezpośredni, stabilny poziom zoomu (chyba że zablokowany)
-        const primaryHand = handsList[0];
-        const rawPinch = getPinchRatio(primaryHand);
+        // Sortujemy dłonie po wysokości środka dłoni (lm[9].y): niższa (większe y) = zoom, wyższa (mniejsze y) = potencjalny switch
+        const sortedByY = [...handsList].sort((a, b) => b[9].y - a[9].y);
+        const zoomHand = sortedByY[0];
+        const candidateSwitchHand = handsList.length >= 2 ? sortedByY[1] : sortedByY[0];
+
+        const rawPinch = getPinchRatio(zoomHand);
         smoothedPinch = smoothedPinch === null ? rawPinch : smoothedPinch + (rawPinch - smoothedPinch) * 0.25;
         pinchValEl.textContent = smoothedPinch.toFixed(2);
 
         if (!zoomLocked) {
           const mappedZoom = pinchToZoom(smoothedPinch);
-          // Martwa strefa przy samej bazie, żeby obraz nie drżał
           if (Math.abs(mappedZoom - targetZoom) > 0.03) {
             targetZoom = mappedZoom;
             actionValEl.textContent = 'ZOOM SET';
@@ -406,45 +422,29 @@
           actionValEl.textContent = 'ZOOM LOCKED';
         }
 
-        // Druga dłoń (lub pierwsza, gdy jest tylko jedna przy zoomie > 1.2x) do gestu przełączenia kafelka i przesuwania
-        const controlHand = handsList.length >= 2 ? handsList[1] : primaryHand;
-        const cx = controlHand[9].x;
-        const cy = controlHand[9].y;
-
-        if (swipeAnchorX === null) {
-          swipeAnchorX = cx;
-        }
-        // W lustrze przesunięcie w prawo na ekranie to spadek x w znormalizowanych współrzędnych
-        const dispX = Math.abs(swipeAnchorX - cx);
-        const swipePct = Math.min(100, Math.round((dispX / 0.35) * 100));
-        swipeValEl.textContent = `${swipePct}%`;
-
-        if (swipeCooldown === 0 && dispX >= 0.35) {
-          nextTile();
-          swipeCooldown = 35;
-          swipeAnchorX = cx;
-          actionValEl.textContent = 'TILE SWITCHED';
-          swipeValEl.textContent = '100%';
-        }
-
-        // Przesuwanie powiększonego widoku tylko gdy mamy 2 dłonie i zoom > 1.15x
-        if (handsList.length >= 2 && currentZoom > 1.15 && lastPanPos !== null) {
-          const dx = -(cx - lastPanPos.x) * w * 1.1;
-          const dy = (cy - lastPanPos.y) * h * 1.1;
-          if (Math.hypot(dx, dy) > 2) {
-            targetPanX += dx;
-            targetPanY += dy;
-            clampPan(w, h, targetZoom);
+        // Gest przełączania: dłoń w górnej strefie kadru (y < 0.34), przytrzymana ~0.65s (~18 klatek)
+        const inUpperZone = candidateSwitchHand[9].y < 0.34;
+        if (!inUpperZone) {
+          switchArmed = true;
+          switchHoldProgress = Math.max(0, switchHoldProgress - 0.12);
+        } else if (switchArmed) {
+          switchHoldProgress = Math.min(1.0, switchHoldProgress + 1 / 18);
+          actionValEl.textContent = 'SWITCH HOLDING';
+          if (switchHoldProgress >= 1.0) {
+            nextTile();
+            switchHoldProgress = 0;
+            switchArmed = false;
+            actionValEl.textContent = 'TILE SWITCHED';
           }
         }
-        lastPanPos = { x: cx, y: cy };
+
+        holdValEl.textContent = `${Math.round(switchHoldProgress * 100)}%`;
       } else {
         actionValEl.textContent = 'STANDBY';
-        swipeValEl.textContent = '0%';
+        holdValEl.textContent = '0%';
         pinchValEl.textContent = '0.00';
         smoothedPinch = null;
-        swipeAnchorX = null;
-        lastPanPos = null;
+        switchHoldProgress = Math.max(0, switchHoldProgress - 0.15);
       }
 
       ctx.restore();
