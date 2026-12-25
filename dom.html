@@ -39,7 +39,7 @@ nav,#tools{display:flex;gap:6px;flex-wrap:wrap}
 label.c{display:flex;align-items:center;justify-content:space-between;gap:8px}
 input[type=color]{width:64px;height:36px;border:0;background:none;padding:0}
 #msg{position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);background:var(--p);border:1px solid var(--l);border-radius:10px;padding:12px 18px;max-width:min(90vw,420px);text-align:center;pointer-events:none}
-#cam{position:fixed;right:16px;bottom:12px;width:200px;border:1px solid var(--l);border-radius:8px;background:var(--p);overflow:hidden;pointer-events:none}
+#cam{position:fixed;right:16px;bottom:calc(var(--dock,180px) + 24px);width:200px;border:1px solid var(--l);border-radius:8px;background:var(--p);overflow:hidden;pointer-events:none}
 #cam video{display:block;width:100%;transform:scaleX(-1)}#cam canvas{position:absolute;left:0;top:0;width:100%;transform:scaleX(-1)}#hs{margin:0;padding:6px 8px;font-size:13px;line-height:1.25}
 .cur{position:fixed;width:34px;height:34px;margin:-17px;border:2px solid var(--c);border-radius:50%;pointer-events:none}
 .cur.on{background:#46d9f288;width:22px;height:22px;margin:-11px}
@@ -59,12 +59,12 @@ input[type=color]{width:64px;height:36px;border:0;background:none;padding:0}
 <div id="dock">
  <nav id="modes" aria-label="Widok"></nav>
  <div id="tools">
+  <button id="hand" hidden aria-pressed="false">Sterowanie dłońmi</button>
   <button id="holo" aria-pressed="false">Hologram</button>
   <select id="add" aria-label="Dodaj mebel"></select>
   <button id="undo">Cofnij</button>
   <button id="reset">Przywróć projekt</button>
   <span class="row" id="vars" role="group" aria-label="Wariant"></span>
-  <button id="hand" hidden aria-pressed="false">Sterowanie dłońmi</button>
  </div>
  <div id="sun">
   <label for="hour">Godzina</label><input id="hour" type="range" min="4" max="22" step=".25"><output id="hourv"></output>
