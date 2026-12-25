@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>J.A.R.V.I.S // HUD v19.1 (Reliable Scroll + AI)</title>
+  <title>J.A.R.V.I.S // HUD v19.2 (Reliable Scroll + AI)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-touch-callout: none; -webkit-user-select: none; }
     html, body {
@@ -126,12 +126,10 @@
     }
     .val { color: #ffffff; font-weight: bold; }
   </style>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
 </head>
 <body>
   <header>
-    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // HUD v19.1 (Scroll + AI)</strong></div>
+    <div><span class="status-dot"></span><strong>J.A.R.V.I.S // HUD v19.2 (Scroll + AI)</strong></div>
     <div class="controls">
       <button id="camBtn">Start kamery</button>
       <button id="centerBtn">Wyśrodkuj aktywny</button>
@@ -172,7 +170,8 @@
 
     <div id="bottom-bar" class="hud-panel">
       <strong>Dłonie</strong> = Chwyt (1.) i skala (2.) &nbsp;|&nbsp;
-      <strong>Palec góra–dół w kafelku lub ▲/▼</strong> = Przewijanie tekstu
+      <strong>Palec, kółko myszy lub ▲/▼</strong> = Przewijanie &nbsp;|&nbsp;
+        <strong>Mysz</strong> = Przeciąganie
     </div>
   </div>
 
@@ -186,6 +185,17 @@
     const H = 540;
     const DEFAULT_WORKER_URL = 'https://jarvis-hub-proxy.valijozek.workers.dev';
     const STORAGE_KEY = 'jarvis_worker_url_v2';
+    const CHAT_STORAGE_KEY = 'jarvis_chat_v1';
+    const REQUEST_TIMEOUT_MS = 60000;
+    const MAX_HISTORY = 8;
+
+    // localStorage bywa zablokowany lub pełny - nie może to zatrzymać aplikacji
+    function storageGet(key) {
+      try { return localStorage.getItem(key); } catch (_) { return null; }
+    }
+    function storageSet(key, value) {
+      try { localStorage.setItem(key, value); } catch (_) { /* brak zapisu jest akceptowalny */ }
+    }
 
     const videoEl = document.getElementById('video');
     const canvasEl = document.getElementById('canvas');
@@ -216,7 +226,7 @@
     const scrollDownBtn = document.getElementById('scrollDownBtn');
     const clearMemBtn = document.getElementById('clearMemBtn');
 
-    const savedUrl = localStorage.getItem(STORAGE_KEY);
+    const savedUrl = storageGet(STORAGE_KEY);
     webhookInput.value = savedUrl && savedUrl.trim() ? savedUrl.trim() : DEFAULT_WORKER_URL;
 
     toggleUrlBtn.addEventListener('click', () => {
@@ -227,7 +237,7 @@
     webhookInput.addEventListener('change', () => {
       const clean = webhookInput.value.trim() || DEFAULT_WORKER_URL;
       webhookInput.value = clean;
-      localStorage.setItem(STORAGE_KEY, clean);
+      storageSet(STORAGE_KEY, clean);
     });
 
     let showTiles = true;
@@ -246,7 +256,32 @@
       ];
     }
 
-    let tiles = createInitialTiles();
+    function saveChats() {
+      storageSet(CHAT_STORAGE_KEY, JSON.stringify(
+        tiles.filter(t => t.history.length).map(t => ({ id: t.id, title: t.aiTitle, history: t.history }))
+      ));
+    }
+
+    function loadChats(target) {
+      try {
+        const saved = JSON.parse(storageGet(CHAT_STORAGE_KEY) || '[]');
+        for (const entry of saved) {
+          const tile = target.find(t => t.id === entry.id);
+          const history = Array.isArray(entry.history)
+            ? entry.history.filter(m => m && (m.role === 'user' || m.role === 'model') && typeof m.text === 'string').slice(-MAX_HISTORY)
+            : [];
+          const last = history[history.length - 1];
+          if (!tile || !last || last.role !== 'model') continue;
+          tile.history = history;
+          tile.aiTitle = String(entry.title || `JARVIS // TILE #${tile.id + 1}`).slice(0, 26);
+          tile.aiBody = last.text;
+        }
+      } catch (_) { /* uszkodzony zapis - start z pustą pamięcią */ }
+      return target;
+    }
+
+    let tiles = loadChats(createInitialTiles());
+    let pendingRequest = null;
     let grabbedTileId = null;
     let grabOffsetX = 0;
     let grabOffsetY = 0;
@@ -291,8 +326,20 @@
       updateUI();
     }
 
+    function cancelPendingRequest() {
+      if (!pendingRequest) return;
+      const req = pendingRequest;
+      pendingRequest = null;
+      req.controller.abort();
+      askBtn.disabled = false;
+    }
+
     function resetTiles() {
+      cancelPendingRequest();
       tiles = createInitialTiles();
+      saveChats();
+      mouseDrag = null;
+      touchTargetTile = null;
       grabbedTileId = null;
       smoothedScaleSpan = null;
       aiStatusValEl.textContent = 'READY';
@@ -301,7 +348,9 @@
 
     clearMemBtn.addEventListener('click', () => {
       const act = getActiveTileObj();
+      if (pendingRequest && pendingRequest.tile === act) cancelPendingRequest();
       act.history = [];
+      saveChats();
       act.scrollY = 0;
       act.aiTitle = `AI // TILE #${act.id + 1}`;
       act.aiBody = 'Pamięć tego kafelka\nzostała wyczyszczona.';
@@ -310,7 +359,16 @@
     });
 
     centerBtn.addEventListener('click', centerActiveTile);
-    tilesBtn.addEventListener('click', () => { showTiles = !showTiles; updateUI(); });
+    tilesBtn.addEventListener('click', () => { 
+      showTiles = !showTiles;
+      if (!showTiles) {
+        grabbedTileId = null;
+        smoothedScaleSpan = null;
+        mouseDrag = null;
+        touchTargetTile = null;
+      }
+      updateUI();
+    });
     tileBtn.addEventListener('click', nextTile);
     skeletonBtn.addEventListener('click', () => { showSkeleton = !showSkeleton; updateUI(); });
     resetBtn.addEventListener('click', resetTiles);
@@ -331,6 +389,7 @@
     }
 
     function findExactTileAt(px, py) {
+      if (!showTiles) return null;
       const ordered = [...tiles].sort((a, b) => (b.id === activeTile ? 1 : 0) - (a.id === activeTile ? 1 : 0));
       for (const t of ordered) {
         const hw = (t.bw * t.scale) / 2;
@@ -383,19 +442,65 @@
       }
     }, { passive: false });
 
-    canvasEl.addEventListener('touchend', () => {
+    function endTouch() {
       touchLastY = null;
       touchStartY = null;
       touchTargetTile = null;
       scrollCommitted = false;
-    }, { passive: true });
+    }
+    canvasEl.addEventListener('touchend', endTouch, { passive: true });
+    canvasEl.addEventListener('touchcancel', endTouch, { passive: true });
+
+    // --- MYSZ: PRZECIĄGANIE I KÓŁKO ---
+    let mouseDrag = null;
+
+    function clampTileX(x) { return Math.max(95, Math.min(W - 95, x)); }
+    function clampTileY(y) { return Math.max(85, Math.min(H - 85, y)); }
+
+    canvasEl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      const pt = clientPointToCanvas(e.clientX, e.clientY);
+      const hit = findExactTileAt(pt.x, pt.y);
+      if (!hit) return;
+      e.preventDefault();
+      activeTile = hit.id;
+      mouseDrag = { tile: hit, dx: hit.cx - pt.x, dy: hit.cy - pt.y };
+      updateUI();
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!mouseDrag) return;
+      if (!(e.buttons & 1)) { mouseDrag = null; return; }
+      const pt = clientPointToCanvas(e.clientX, e.clientY);
+      mouseDrag.tile.cx = clampTileX(pt.x + mouseDrag.dx);
+      mouseDrag.tile.cy = clampTileY(pt.y + mouseDrag.dy);
+    });
+
+    window.addEventListener('mouseup', () => { mouseDrag = null; });
+
+    canvasEl.addEventListener('wheel', (e) => {
+      const pt = clientPointToCanvas(e.clientX, e.clientY);
+      const hit = findExactTileAt(pt.x, pt.y);
+      if (!hit) return;
+      e.preventDefault();
+      const delta = e.deltaMode === 1 ? e.deltaY * 12 : e.deltaY * 0.5;
+      hit.scrollY = Math.max(0, Math.min(hit.maxScrollY, hit.scrollY + delta));
+    }, { passive: false });
 
     // --- KOMUNIKACJA Z WORKEREM ---
     async function askJarvis(promptText) {
+      if (pendingRequest) return;
       const workerUrl = (webhookInput.value.trim() || DEFAULT_WORKER_URL);
-      localStorage.setItem(STORAGE_KEY, workerUrl);
+      storageSet(STORAGE_KEY, workerUrl);
 
       const tile = getActiveTileObj();
+      const req = { tile, controller: new AbortController(), timedOut: false };
+      pendingRequest = req;
+      const timer = setTimeout(() => {
+        req.timedOut = true;
+        req.controller.abort();
+      }, REQUEST_TIMEOUT_MS);
+
       askBtn.disabled = true;
       aiStatusValEl.textContent = 'THINKING...';
       tile.scrollY = 0;
@@ -406,6 +511,7 @@
       try {
         const response = await fetch(workerUrl, {
           method: 'POST',
+          signal: req.controller.signal,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             prompt: promptText,
@@ -418,53 +524,125 @@
           throw new Error(`HTTP ${response.status}`);
         }
 
-        const data = await response.json();
+        const data = (await response.json()) || {};
+        // Reset lub czyszczenie wątku unieważnia spóźnioną odpowiedź
+        if (pendingRequest !== req) return;
+
         const replyText = String(data.reply || 'Brak odpowiedzi.');
+        const replyTitle = String(data.title || `JARVIS // TILE #${tile.id + 1}`).slice(0, 26);
 
         tile.history.push({ role: 'user', text: promptText });
         tile.history.push({ role: 'model', text: replyText });
-        if (tile.history.length > 8) {
-          tile.history = tile.history.slice(-8);
+        if (tile.history.length > MAX_HISTORY) {
+          tile.history = tile.history.slice(-MAX_HISTORY);
         }
 
         tile.scrollY = 0;
-        tile.aiTitle = (data.title || `JARVIS // TILE #${tile.id + 1}`).slice(0, 26);
+        tile.aiTitle = replyTitle;
         tile.aiBody = replyText;
         aiStatusValEl.textContent = 'OK';
+        saveChats();
       } catch (err) {
+        if (pendingRequest !== req) return;
         tile.scrollY = 0;
         tile.aiTitle = 'CONN // ERROR';
-        tile.aiBody = `Błąd: ${err.message || 'nieznany'}\nSprawdź URL Workera.`;
+        tile.aiBody = req.timedOut
+          ? `Worker nie odpowiedział\nw ciągu ${REQUEST_TIMEOUT_MS / 1000} s. Spróbuj ponownie.`
+          : `Błąd: ${err.message || 'nieznany'}\nSprawdź URL Workera.`;
         aiStatusValEl.textContent = 'ERR';
       } finally {
-        askBtn.disabled = false;
-        updateUI();
+        clearTimeout(timer);
+        if (pendingRequest === req) {
+          pendingRequest = null;
+          askBtn.disabled = false;
+          updateUI();
+        }
       }
     }
 
     llmBar.addEventListener('submit', (e) => {
       e.preventDefault();
       const q = promptInput.value.trim();
-      if (!q) return;
+      if (!q || pendingRequest) return;
       promptInput.value = '';
       askJarvis(q);
     });
 
     // --- MEDIAPIPE HANDS ---
-    const hands = new Hands({
-      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
-    });
-    hands.setOptions({
-      maxNumHands: 2,
-      modelComplexity: 1,
-      minDetectionConfidence: 0.65,
-      minTrackingConfidence: 0.6
-    });
+    // Wersje przypięte i sprawdzane sumą SRI. Ładowane asynchronicznie,
+    // więc kafelki i czat AI działają także bez MediaPipe.
+    const HANDS_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';
+    const HANDS_SRI = 'sha384-oHwoZ9HyKv5ark5VOH+XWdbNfmhYtptAOBuV8plz6mAfXvTA6d8fULuYllWouEK2';
+    const DRAWING_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3.1675466124/drawing_utils.js';
+    const DRAWING_SRI = 'sha384-W/7NVG2tfN12ld8faSFVOZ/W4UHFHze98GqEUPTl8EjY9QDwCKQIzoCHp8/IlIIr';
+    const MAX_HAND_FAILURES = 5;
+
+    let hands = null;
+    let drawingReady = false;
+    let handFailures = 0;
+
+    function loadScript(src, integrity) {
+      return new Promise((resolve, reject) => {
+        const el = document.createElement('script');
+        el.src = src;
+        el.integrity = integrity;
+        el.crossOrigin = 'anonymous';
+        el.onload = resolve;
+        el.onerror = () => reject(new Error(`Nie wczytano ${src}`));
+        document.head.appendChild(el);
+      });
+    }
+
+    function disableHands(err) {
+      console.error('Śledzenie dłoni wyłączone:', err);
+      hands = null;
+      clearHands('HANDS OFFLINE');
+    }
+
+    function clearHands(label) {
+      lastHandLandmarks = [];
+      grabbedTileId = null;
+      smoothedScaleSpan = null;
+      handsCountEl.textContent = '0';
+      scaleModeValEl.textContent = label;
+      updateUI();
+    }
+
+    async function initHands() {
+      loadScript(DRAWING_URL, DRAWING_SRI)
+        .then(() => { drawingReady = true; })
+        .catch(err => console.error(err));
+      try {
+        await loadScript(`${HANDS_BASE}hands.js`, HANDS_SRI);
+        const instance = new Hands({ locateFile: (file) => HANDS_BASE + file });
+        instance.setOptions({
+          maxNumHands: 2,
+          modelComplexity: 1,
+          minDetectionConfidence: 0.65,
+          minTrackingConfidence: 0.6
+        });
+        instance.onResults(onHandResults);
+        hands = instance;
+      } catch (err) {
+        disableHands(err);
+      }
+    }
+
+    // Kadrowanie typu "cover": obraz wypełnia canvas bez zmiany proporcji
+    function getVideoRect() {
+      const vw = videoEl.videoWidth || W;
+      const vh = videoEl.videoHeight || H;
+      const k = Math.max(W / vw, H / vh);
+      const w = vw * k;
+      const h = vh * k;
+      return { x: (W - w) / 2, y: (H - h) / 2, w, h };
+    }
 
     function landmarkToCanvas(lm) {
+      const v = getVideoRect();
       return {
-        x: (1 - lm.x) * W,
-        y: lm.y * H
+        x: W - (v.x + lm.x * v.w),
+        y: v.y + lm.y * v.h
       };
     }
 
@@ -493,6 +671,7 @@
     }
 
     function findHitTile(px, py) {
+      if (!showTiles) return null;
       const ordered = [...tiles].sort((a, b) => (b.id === activeTile ? 1 : 0) - (a.id === activeTile ? 1 : 0));
       for (const t of ordered) {
         const hw = (t.bw * t.scale) / 2 + 18;
@@ -504,7 +683,8 @@
       return null;
     }
 
-    hands.onResults((results) => {
+    function onHandResults(results) {
+      if (!cameraRunning) return;
       lastHandLandmarks = results.multiHandLandmarks || [];
       handsCountEl.textContent = String(lastHandLandmarks.length);
 
@@ -568,8 +748,8 @@
 
         const tile = tiles.find(t => t.id === grabbedTileId);
         if (tile) {
-          const newX = Math.max(95, Math.min(W - 95, grabHand.midX + grabOffsetX));
-          const newY = Math.max(85, Math.min(H - 85, grabHand.midY + grabOffsetY));
+          const newX = clampTileX(grabHand.midX + grabOffsetX);
+          const newY = clampTileY(grabHand.midY + grabOffsetY);
           tile.cx += (newX - tile.cx) * 0.35;
           tile.cy += (newY - tile.cy) * 0.35;
 
@@ -589,25 +769,51 @@
       }
 
       updateUI();
-    });
+    }
+
+    let cameraStream = null;
+
+    function stopCamera() {
+      if (cameraStream) cameraStream.getTracks().forEach(t => t.stop());
+      cameraStream = null;
+      videoEl.srcObject = null;
+      cameraRunning = false;
+      camStateEl.textContent = 'OFF';
+      camBtn.textContent = 'Start kamery';
+      camBtn.classList.remove('active');
+      clearHands(hands ? 'WAITING' : 'HANDS OFFLINE');
+    }
 
     async function startCamera() {
+      if (cameraStream || camBtn.disabled) return;
+      camBtn.disabled = true;
       camStateEl.textContent = 'ASKING';
       try {
+        if (!navigator.mediaDevices) throw { name: 'NO CAMERA API' };
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'user', width: { ideal: W }, height: { ideal: H } },
           audio: false
         });
+        cameraStream = stream;
+        // Np. odłączona kamera lub cofnięta zgoda
+        stream.getVideoTracks().forEach(t => t.addEventListener('ended', () => {
+          if (cameraStream === stream) stopCamera();
+        }));
         videoEl.srcObject = stream;
         await videoEl.play();
         cameraRunning = true;
         camStateEl.textContent = 'LIVE';
+        camBtn.textContent = 'Stop kamery';
+        camBtn.classList.add('active');
       } catch (err) {
+        stopCamera();
         camStateEl.textContent = (err && err.name) ? err.name : 'ERR';
+      } finally {
+        camBtn.disabled = false;
       }
     }
 
-    camBtn.addEventListener('click', startCamera);
+    camBtn.addEventListener('click', () => { cameraStream ? stopCamera() : startCamera(); });
 
     function buildWrappedLines(text, maxWidth, fontPx) {
       ctx.save();
@@ -616,6 +822,10 @@
       const lines = [];
 
       for (const para of paragraphs) {
+        if (!para.trim()) {
+          lines.push('');
+          continue;
+        }
         const words = para.split(/\s+/);
         let current = '';
         for (const w of words) {
@@ -625,7 +835,15 @@
             current = test;
           } else {
             if (current) lines.push(current);
-            current = w;
+            current = '';
+            // Słowo dłuższe niż wiersz (np. URL) dzielimy znak po znaku
+            for (const ch of w) {
+              if (current && ctx.measureText(current + ch).width > maxWidth) {
+                lines.push(current);
+                current = '';
+              }
+              current += ch;
+            }
           }
         }
         if (current) lines.push(current);
@@ -634,7 +852,7 @@
       return lines;
     }
 
-    function drawScrollableText(tile, text, x, y, maxWidth, areaHeight) {
+    function layoutText(text, maxWidth, areaHeight) {
       let fontPx = 10.5;
       let lineHeight = 13.5;
       let lines = buildWrappedLines(text, maxWidth, fontPx);
@@ -649,6 +867,16 @@
         lineHeight = 11;
         lines = buildWrappedLines(text, maxWidth, fontPx);
       }
+      return { text, fontPx, lineHeight, lines };
+    }
+
+    // y to górna krawędź obszaru tekstu
+    function drawScrollableText(tile, text, x, y, maxWidth, areaHeight) {
+      // Wymiary kafelka są stałe, więc układ zależy tylko od tekstu
+      if (!tile.layout || tile.layout.text !== text) {
+        tile.layout = layoutText(text, maxWidth, areaHeight);
+      }
+      const { fontPx, lineHeight, lines } = tile.layout;
 
       const totalTextHeight = lines.length * lineHeight;
       tile.maxScrollY = Math.max(0, totalTextHeight - areaHeight);
@@ -660,6 +888,7 @@
       ctx.clip();
 
       ctx.fillStyle = '#e0f2fe';
+      ctx.textBaseline = 'top';
       ctx.font = `${fontPx}px monospace`;
 
       lines.forEach((line, idx) => {
@@ -688,7 +917,7 @@
       }
     }
 
-    function drawSingleTile(t, nowSec) {
+    function drawSingleTile(t) {
       t.scale += (t.targetScale - t.scale) * 0.24;
       if (Math.abs(t.scale - t.targetScale) < 0.003) {
         t.scale = t.targetScale;
@@ -738,7 +967,7 @@
       ctx.stroke();
 
       if (t.aiBody) {
-        drawScrollableText(t, t.aiBody, x + 10, y + 36, t.bw - 26, t.bh - 44);
+        drawScrollableText(t, t.aiBody, x + 10, y + 29, t.bw - 26, t.bh - 37);
       } else if (t.kind === 'optics') {
         ctx.fillStyle = '#a5f3fc';
         ctx.font = '10px monospace';
@@ -777,19 +1006,27 @@
         ctx.save();
         ctx.translate(W, 0);
         ctx.scale(-1, 1);
-        ctx.drawImage(videoEl, 0, 0, W, H);
+        const v = getVideoRect();
+        ctx.drawImage(videoEl, v.x, v.y, v.w, v.h);
 
-        if (showSkeleton) {
-          lastHandLandmarks.forEach((lm, idx) => {
+        if (showSkeleton && drawingReady && hands) {
+          lastHandLandmarks.forEach((raw, idx) => {
+            const lm = raw.map(p => ({ ...p, x: (v.x + p.x * v.w) / W, y: (v.y + p.y * v.h) / H }));
             drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: idx === 0 ? '#22d3ee' : '#38bdf8', lineWidth: 2 });
             drawLandmarks(ctx, lm, { color: '#ffffff', lineWidth: 1, radius: 3 });
           });
         }
         ctx.restore();
 
-        if (!busyFrame) {
+        if (hands && !busyFrame) {
           busyFrame = true;
-          hands.send({ image: videoEl }).finally(() => { busyFrame = false; });
+          hands.send({ image: videoEl })
+            .then(() => { handFailures = 0; })
+            .catch(err => {
+              handFailures++;
+              if (handFailures >= MAX_HAND_FAILURES) disableHands(err);
+            })
+            .finally(() => { busyFrame = false; });
         }
       }
 
@@ -808,7 +1045,7 @@
 
       if (showTiles) {
         const toDraw = [...tiles].sort((a, b) => (a.id === activeTile ? 1 : 0) - (b.id === activeTile ? 1 : 0));
-        toDraw.forEach(t => drawSingleTile(t, nowSec));
+        toDraw.forEach(t => drawSingleTile(t));
         const act = getActiveTileObj();
         tileScaleValEl.textContent = `${act.scale.toFixed(2)}x`;
       }
@@ -817,6 +1054,7 @@
     }
 
     updateUI();
+    initHands();
     startCamera();
     renderLoop();
   </script>

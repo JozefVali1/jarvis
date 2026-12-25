@@ -1,1 +1,29 @@
 # jarvis
+
+J.A.R.V.I.S HUD: przeglądarkowy interfejs z kafelkami sterowanymi dłońmi (MediaPipe Hands) i czatem AI.
+Cała aplikacja to jeden plik, `index.html`, bez kroku budowania. GitHub Pages publikuje ją z gałęzi `main`.
+
+## Sterowanie
+
+- **Dłonie:** uszczypnięcie nad kafelkiem chwyta go, rozstaw palców drugiej dłoni zmienia skalę.
+- **Dotyk:** przesuwanie palcem góra-dół po kafelku przewija tekst.
+- **Mysz:** przeciąganie przesuwa kafelek, kółko przewija tekst.
+
+Kamera wymaga HTTPS albo `localhost`. Bez kamery lub MediaPipe kafelki i czat nadal działają.
+
+## Worker AI
+
+Adres ustawia przycisk **URL**. Aplikacja wysyła `POST` z JSON-em:
+
+```json
+{ "prompt": "tekst", "tileId": 0, "history": [{ "role": "user", "text": "..." }] }
+```
+
+i oczekuje odpowiedzi `{ "reply": "tekst", "title": "opcjonalny tytuł" }`.
+
+Adres Workera jest publiczny, więc limit zapytań i długości promptu trzeba egzekwować w samym Workerze.
+
+## Dane
+
+Ostatnie wiadomości każdego kafelka są zapisywane w `localStorage` przeglądarki.
+Usuwa je **Wyczyść wątek** (jeden kafelek) lub **Reset kafelków** (wszystkie).
