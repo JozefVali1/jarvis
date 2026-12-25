@@ -131,6 +131,7 @@
   <header>
     <div><span class="status-dot"></span><strong>J.A.R.V.I.S // HUD v19.2 (Scroll + AI)</strong></div>
     <div class="controls">
+      <button id="houseBtn" class="active">Dom 3D</button>
       <button id="camBtn">Start kamery</button>
       <button id="centerBtn">Wyśrodkuj aktywny</button>
       <button id="tilesBtn" class="active">Kafelki: ON</button>
@@ -813,6 +814,7 @@
       }
     }
 
+    document.getElementById('houseBtn').addEventListener('click', () => { location.href = 'dom.html'; });
     camBtn.addEventListener('click', () => { cameraStream ? stopCamera() : startCamera(); });
 
     function buildWrappedLines(text, maxWidth, fontPx) {
