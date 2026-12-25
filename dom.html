@@ -371,10 +371,10 @@ function under1(x,y){aim(x,y);const L=[];for(const g of[0,1,2])if(vis(g))L.push(
 function down(id,x,y,pan){P.set(id,{x,y,pan});fly=0;if(P.size===1){moved=0;start={x,y};const h=under1(x,y);drag=null;if(h?.f){const f=st().furn.find(o=>o.id===h.f),p=floorHit(f.f);if(p){drag={f,dx:f.x+house.position.x-p.x,dz:f.z+house.position.z-p.z,was:JSON.stringify(st()),go:false};sel={f:f.id};show()}}}
   else{if(drag?.go){save();show()}drag=null;moved=99;const [a,b]=[...P.values()];pinch=Math.hypot(a.x-b.x,a.y-b.y)}}
 function move(id,x,y){const p=P.get(id);if(!p)return;const dx=x-p.x,dy=y-p.y;p.x=x;p.y=y;dirty=true;
-  if(P.size>=2){const [a,b]=[...P.values()],d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch>10&&d>10)V.r=Math.max(7,Math.min(90,V.r*pinch/d));pinch=d;panBy(dx/2,dy/2);return}
+  if(P.size>=2){const [a,b]=[...P.values()],d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch>10&&d>10)V.r=Math.max(7,Math.min(90,V.r*Math.pow(pinch/d,String(id)[0]==='h'?.8:1)));pinch=d;panBy(dx/2,dy/2);return}
   moved=Math.max(moved,Math.hypot(x-start.x,y-start.y));if(moved<(String(id)[0]==='h'?30:6))return;
   if(drag){aim(x,y);const q=floorHit(drag.f.f);if(!q)return;if(!drag.go){drag.go=true;hist.push(drag.was);$('undo').disabled=false}drag.f.x=Math.max(.4,Math.min(15.3,q.x+drag.dx-house.position.x));drag.f.z=Math.max(-3,Math.min(12,q.z+drag.dz-house.position.z));place(drag.f);show();return}
-  if(p.pan)panBy(dx,dy);else{const k=String(id)[0]==='h'?SENS[data.sens][2]:1;V.th-=dx*.006*k;V.ph=Math.max(.08,Math.min(1.5,V.ph-dy*.005*k))}}
+  if(p.pan)panBy(dx,dy);else{const k=String(id)[0]==='h'?.8:1;V.th-=dx*.006*k;V.ph=Math.max(.08,Math.min(1.5,V.ph-dy*.005*k))}}
 function panBy(dx,dy){const k=V.r*.0011,c=Math.cos(V.th),s=Math.sin(V.th);V.t.x+=(-dx*c-dy*s)*k;V.t.z+=(dx*s-dy*c)*k;V.t.clampLength(0,16);dirty=true}
 function up(id,cancel){if(!P.delete(id))return;if(!P.size){if(!cancel&&!drag&&moved<(String(id)[0]==='h'?30:6)){const h=under1(start.x,start.y);sel=h?.k?{k:h.k}:null;show()}if(drag?.go)save();drag=null}}
 canvas.onpointerdown=e=>{try{canvas.setPointerCapture(e.pointerId)}catch{}down(e.pointerId,e.clientX,e.clientY,e.button===2||e.shiftKey)};
@@ -387,16 +387,18 @@ addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;c
 if(self===top&&navigator.mediaDevices)$('hand').hidden=false;
 const HB='https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';let hands,stream,busy=false,fails=0,t0=0,got=0;const video=$('vid'),hs=t=>{if($('hs').textContent!==t)$('hs').textContent=t};video.muted=true;const tracks=[];
 const loadHands=()=>new Promise((ok,no)=>{const s=document.createElement('script');s.src=HB+'hands.js';s.integrity='sha384-oHwoZ9HyKv5ark5VOH+XWdbNfmhYtptAOBuV8plz6mAfXvTA6d8fULuYllWouEK2';s.crossOrigin='anonymous';s.onload=ok;s.onerror=()=>no(new Error('Nie wczytano śledzenia dłoni.'));document.head.append(s)});
-// czułość: nazwa, wygładzanie (mniej = spokojniej), szybkość obrotu
-const SENS=[['mała',.6,.45],['średnia',1.2,.7],['duża',2.6,1]];data.sens??=0;
-const sensUI=()=>$('sens').textContent='Czułość: '+SENS[data.sens][0];sensUI();$('sens').onclick=()=>{data.sens=(data.sens+1)%3;sensUI();save()};
-// Filtr One Euro: mocno wygładza drżenie, a szybki ruch przepuszcza bez opóźnienia
-function calmMove(t,x,y,dt){const al=f=>1/(1+1/(2*Math.PI*f*dt));const vx=(x-t.rx)/dt,vy=(y-t.ry)/dt;t.rx=x;t.ry=y;t.v+=(Math.hypot(vx,vy)-t.v)*al(1);const a=al(SENS[data.sens][1]+.003*Math.max(0,t.v-60));t.x+=(x-t.x)*a;t.y+=(y-t.y)*a}
+// czułość: nazwa, wygładzanie w spoczynku, przepuszczanie szybkiego ruchu, przełożenie podczas trzymania
+const SENS=[['bardzo mała',.35,.0012,.28],['mała',.6,.002,.45],['średnia',1.2,.003,.7],['duża',2.6,.004,1]];data.sens2??=0;
+const sensUI=()=>$('sens').textContent='Czułość: '+SENS[data.sens2][0];sensUI();$('sens').onclick=()=>{data.sens2=(data.sens2+1)%SENS.length;sensUI();save()};
+// Filtr One Euro. Po chwycie kursor porusza się wolniej niż dłoń, a po puszczeniu łagodnie do niej wraca.
+function calmMove(t,x,y,dt){const S=SENS[data.sens2],al=f=>1/(1+1/(2*Math.PI*f*dt)),v=Math.hypot(x-t.rx,y-t.ry)/dt;t.rx=x;t.ry=y;t.v+=(v-t.v)*al(1);const a=al(S[1]+S[2]*Math.max(0,t.v-80)),dx=(x-t.fx)*a,dy=(y-t.fy)*a;t.fx+=dx;t.fy+=dy;
+  if(t.on&&!t.ui){t.x+=dx*S[3];t.y+=dy*S[3]}else{const k=1-Math.exp(-dt*7);t.x+=dx+(t.fx-t.x-dx)*k;t.y+=dy+(t.fy-t.y-dy)*k}}
 // Przycisk pod dłonią, z marginesem, żeby łatwo było trafić
-const DWELL=1300;
+const DWELL=1400;
 function aimed(t){let best=null,bd=18;for(const b of document.querySelectorAll('button')){if(b.disabled||b.id==='hand')continue;const q=b.getBoundingClientRect();if(!q.width)continue;const d=Math.hypot(Math.max(q.left-t.x,0,t.x-q.right),Math.max(q.top-t.y,0,t.y-q.bottom));if(d<bd){bd=d;best=b}}return best}
 function press(t,b){t.done=b;t.el.style.setProperty('--d',0);b.classList.remove('hit');void b.offsetWidth;b.classList.add('hit');setTimeout(()=>b.classList.remove('hit'),500);b.click()}
-function hover(t,b,now){if(b!==t.b){t.b?.classList.remove('aim');b?.classList.add('aim');t.b=b;t.since=now;if(b!==t.done)t.done=null}
+function hover(t,b,now){if(b&&b!==t.b&&t.v>420)b=null; // samo przelatywanie nad przyciskiem się nie liczy
+  if(b!==t.b){t.b?.classList.remove('aim');b?.classList.add('aim');t.b=b;t.since=now;if(b!==t.done)t.done=null}
   const on=b&&b!==t.done&&!(b.dataset.m&&b.dataset.m===mode),p=on?Math.min(1,(now-t.since)/DWELL):0;t.el.style.setProperty('--d',Math.round(p*100));if(p===1)press(t,b)}
 function drop(t){t.b?.classList.remove('aim');up(t.id,1);t.el.remove();tracks.splice(tracks.indexOf(t),1)}
 function onHands(res){if(!stream)return;const now=performance.now(),dt=Math.max(.016,Math.min(.1,(now-(onHands.t||now))/1000));onHands.t=now;got=now;const vw=video.videoWidth||16,vh=video.videoHeight||9,D=$('dots'),x=D.getContext('2d');D.width=320;D.height=Math.round(320*vh/vw);
@@ -405,11 +407,11 @@ function onHands(res){if(!stream)return;const now=performance.now(),dt=Math.max(
     // środkowe 80% kadru obejmuje cały ekran
     const sx=((1-(l[4].x+l[8].x)/2)-.1)/.8*innerWidth,sy=((l[4].y+l[8].y)/2-.1)/.8*innerHeight;
     let t=tracks.filter(t=>!seen.has(t)).sort((a,b)=>Math.hypot(a.x-sx,a.y-sy)-Math.hypot(b.x-sx,b.y-sy))[0];
-    if(!t){const el=document.createElement('div');el.className='cur';document.body.append(el);t={id:'h'+uid++,x:sx,y:sy,rx:sx,ry:sy,v:0,n:0,on:false,el,miss:0};tracks.push(t)}
-    seen.add(t);t.miss=0;if(!(t.on&&span>.45))calmMove(t,sx,sy,dt);t.el.style.left=t.x+'px';t.el.style.top=t.y+'px';
-    // Chwyt i puszczenie muszą potrwać trzy klatki, więc pojedyncze przekłamanie nic nie robi
-    const want=t.on?span<.62:span<.38;t.n=want===t.on?0:t.n+1;
-    if(t.n>=3){t.n=0;t.on=want;if(want){const b=aimed(t);if(b){t.ui=true;if(b!==t.done)press(t,b)}else{t.ui=false;down(t.id,t.x,t.y)}}else{if(!t.ui)up(t.id);t.ui=false}}
+    if(!t){const el=document.createElement('div');el.className='cur';document.body.append(el);t={id:'h'+uid++,x:sx,y:sy,rx:sx,ry:sy,fx:sx,fy:sy,v:0,n:0,on:false,el,miss:0};tracks.push(t)}
+    seen.add(t);t.miss=0;if(!(t.on&&span>.42))calmMove(t,sx,sy,dt);t.el.style.left=t.x+'px';t.el.style.top=t.y+'px';
+    // Chwyt musi potrwać 0,22 s, a puszczenie 0,12 s, niezależnie od szybkości tabletu
+    const want=t.on?span<.56:span<.32;t.n=want===t.on?0:t.n+dt;
+    if(t.n>=(want?.22:.12)){t.n=0;t.on=want;if(want){const b=aimed(t);if(b){t.ui=true;if(b!==t.done)press(t,b)}else{t.ui=false;down(t.id,t.x,t.y)}}else{if(!t.ui)up(t.id);t.ui=false}}
     else if(t.on&&!t.ui)move(t.id,t.x,t.y);
     hover(t,t.on?null:aimed(t),now);t.el.classList.toggle('on',t.on)}
   for(const t of[...tracks])if(!seen.has(t)&&++t.miss>6)drop(t);
@@ -475,21 +477,27 @@ function command(raw){const t=plain(raw);if(!t)return null;const whole=t.split(/
 
 /* ---------- GŁOS ---------- */
 const SR=self.SpeechRecognition||self.webkitSpeechRecognition,WAKE=/\b(?:j|dz|dj|g|cz)[aeo]r[vwf]i[szc]\w*/,AWAKE=9000;
-let von=false,rec=null,awakeTill=0,talking=false,buf='',settle=0,errs=0,restart=0;
-const vui=()=>{const a=Date.now()<awakeTill;$('voice').classList.toggle('awake',a&&!talking);$('voice').classList.toggle('talking',talking);$('vs').textContent=talking?'Jarvis mówi':a?'Słucham polecenia':'Powiedz „Jarvis”'};
+let von=false,rec=null,awakeTill=0,talking=false,buf='',settle=0,errs=0,restart=0,born=0;
+const vui=()=>{const a=Date.now()<awakeTill;$('voice').classList.toggle('awake',a&&!talking);$('voice').classList.toggle('talking',talking);$('vs').textContent=talking?'Jarvis mówi':'Słucham'};
 function wake(){awakeTill=Date.now()+AWAKE;vui();clearTimeout(wake.t);wake.t=setTimeout(vui,AWAKE+50)}
-function listen(){clearTimeout(restart);if(!von||talking||rec||!SR||document.hidden)return;const r=rec=new SR();buf='';r.lang='pl-PL';r.continuous=true;r.interimResults=true;
-  r.onresult=e=>{if(rec!==r)return;errs=0;buf=[...e.results].map(x=>x[0].transcript).join(' ').trim();$('heard').textContent=buf;const fin=e.results[e.results.length-1].isFinal;clearTimeout(settle);settle=setTimeout(()=>{if(rec===r)take()},fin?250:1100)};
+function listen(){clearTimeout(restart);if(!von||talking||rec||!SR||document.hidden)return;const r=rec=new SR();buf='';born=Date.now();r.lang='pl-PL';r.continuous=true;r.interimResults=true;
+  r.onresult=e=>{if(rec!==r)return;errs=0;const now=[...e.results].map(x=>x[0].transcript).join(' ').trim(),same=now===buf;buf=now;$('heard').textContent=buf;const fin=e.results[e.results.length-1].isFinal;
+    // Safari powtarza ten sam wynik, więc odliczamy od ostatniej zmiany tekstu
+    if(same&&!fin)return;clearTimeout(settle);settle=setTimeout(()=>{if(rec===r)take()},fin?200:900)};
   r.onerror=e=>{if(rec!==r)return;if(e.error==='not-allowed'||e.error==='service-not-allowed'){voiceOff();say('Brak dostępu do rozpoznawania mowy. Zezwól na mikrofon dla tej strony, a na iPadzie włącz też Dyktowanie w Ustawieniach (Ogólne, Klawiatura).',0)}else if(e.error==='audio-capture'){voiceOff();say('Nie znaleziono mikrofonu.',0)}else if(e.error==='network')errs+=2};
-  r.onend=()=>{if(rec!==r)return;clearTimeout(settle);const b=buf;rec=null;if(b){finish(b)}if(!von)return;if(++errs>12){voiceOff();return say('Rozpoznawanie mowy ciągle się rozłącza. Sprawdź połączenie i włącz głos ponownie.',0)}if(!talking)restart=setTimeout(listen,Math.min(3000,250*errs))};
+  r.onend=()=>{if(rec!==r)return;clearTimeout(settle);const b=buf;rec=null;if(b){finish(b)}if(!von)return;if(Date.now()-born>1500)errs=0;if(++errs>12){voiceOff();return say('Rozpoznawanie mowy ciągle się rozłącza. Sprawdź połączenie i włącz głos ponownie.',0)}if(!talking)restart=setTimeout(listen,Math.min(3000,250*errs))};
   try{r.start()}catch(e){rec=null;restart=setTimeout(listen,800)}}
 function stopRec(){clearTimeout(settle);clearTimeout(restart);const r=rec;rec=null;buf='';try{r?.abort()}catch{}}
 function take(){const b=buf;stopRec();finish(b);if(!talking)restart=setTimeout(listen,300)}
-// Bez słowa „Jarvis” polecenie działa tylko w otwartym oknie nasłuchu
-function finish(raw){buf='';const t=plain(raw),w=t.match(WAKE);if(!w&&Date.now()>awakeTill)return;const c=w?t.slice(w.index+w[0].length).replace(/^[, ]+/,''):t;wake();if(!c)return reply('Słucham.');run(c)}
-function run(c){let a;try{a=command(c)}catch(e){console.error(e);a='Coś poszło nie tak.'}reply(a||'Nie rozumiem. Powiedz „pomoc”, a podam przykłady.')}
+// Włączony głos wykonuje każde znane polecenie. Słowo „Jarvis” jest opcjonalne, ale bez niego
+// nieznany tekst (np. rozmowa w tle) daje tylko napis, bez odpowiedzi na głos.
+function finish(raw){buf='';const t=plain(raw),w=[...t.matchAll(new RegExp(WAKE,'g'))].pop();let c=t;
+  if(w){const after=t.slice(w.index+w[0].length).trim(),before=t.slice(0,w.index).trim();c=after||before;wake();if(!c)return reply('Słucham.')}
+  if(c)run(c,!!w||Date.now()<awakeTill)}
+function run(c,loud=true){let a;try{a=command(c.replace(/^[, ]+/,''))}catch(e){console.error(e);a='Coś poszło nie tak.'}
+  if(a)reply(a);else if(loud)reply('Nie rozumiem. Powiedz „pomoc”, a podam przykłady.');else $('said').textContent='Nie znam takiego polecenia.'}
 function reply(t){$('said').textContent=t;const y=self.speechSynthesis;if(!von||!y)return;stopRec();y.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='pl-PL';u.pitch=.8;u.rate=1.08;const v=y.getVoices().find(v=>/^pl/i.test(v.lang));if(v)u.voice=v;talking=true;vui();let over=false;
-  const end=()=>{if(over||reply.u!==u)return;over=true;clearTimeout(tm);talking=false;if(von){wake();restart=setTimeout(listen,250)}};const tm=setTimeout(end,2500+t.length*95);reply.u=u;u.onend=u.onerror=end;y.speak(u)}
+  const end=()=>{if(over||reply.u!==u)return;over=true;clearTimeout(tm);talking=false;if(von){vui();restart=setTimeout(listen,250)}};const tm=setTimeout(end,1500+t.length*85);reply.u=u;u.onend=u.onerror=end;y.speak(u)}
 function voiceOff(){von=false;talking=false;reply.u=null;awakeTill=0;stopRec();self.speechSynthesis?.cancel();$('voice').hidden=true;document.body.classList.remove('voice');$('mic').setAttribute('aria-pressed',false)}
 if(self===top)$('mic').hidden=false;
 $('mic').onclick=()=>{if(von)return voiceOff();von=true;errs=0;$('voice').hidden=false;document.body.classList.add('voice');$('mic').setAttribute('aria-pressed',true);$('heard').textContent='';msg.hidden=true;wake();
