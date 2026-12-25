@@ -39,7 +39,8 @@ nav,#tools{display:flex;gap:6px;flex-wrap:wrap}
 label.c{display:flex;align-items:center;justify-content:space-between;gap:8px}
 input[type=color]{width:64px;height:36px;border:0;background:none;padding:0}
 #msg{position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);background:var(--p);border:1px solid var(--l);border-radius:10px;padding:12px 18px;max-width:min(90vw,420px);text-align:center;pointer-events:none}
-#cam{position:fixed;right:16px;bottom:12px;width:200px;border:1px solid var(--l);border-radius:8px;transform:scaleX(-1)}
+#cam{position:fixed;right:16px;bottom:12px;width:200px;border:1px solid var(--l);border-radius:8px;background:var(--p);overflow:hidden;pointer-events:none}
+#cam video{display:block;width:100%;transform:scaleX(-1)}#cam canvas{position:absolute;left:0;top:0;width:100%;transform:scaleX(-1)}#hs{margin:0;padding:6px 8px;font-size:13px;line-height:1.25}
 .cur{position:fixed;width:34px;height:34px;margin:-17px;border:2px solid var(--c);border-radius:50%;pointer-events:none}
 .cur.on{background:#46d9f288;width:22px;height:22px;margin:-11px}
 @media(max-width:760px){
@@ -47,7 +48,7 @@ input[type=color]{width:64px;height:36px;border:0;background:none;padding:0}
  #card{left:16px;right:16px;width:auto;top:auto;bottom:calc(var(--dock,220px) + 20px);padding:10px 12px;gap:8px}
  #sw{grid-template-columns:repeat(12,1fr);gap:4px}#sw button{min-height:28px;border-radius:5px}
  nav,#tools{flex-wrap:nowrap;overflow-x:auto}nav>*,#tools>*{flex:none;padding:0 11px}
- #sun{gap:6px 10px}#sun input{width:150px}#sun select{font-size:14px;padding:0 6px;width:calc(50% - 5px)}#cam{width:120px;bottom:auto;top:70px}
+ #sun{gap:6px 10px}#sun input{width:150px}#sun select{font-size:14px;padding:0 6px;width:calc(50% - 5px)}#cam{width:130px;bottom:auto;top:66px}
 }
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js"}}</script>
@@ -78,7 +79,7 @@ input[type=color]{width:64px;height:36px;border:0;background:none;padding:0}
  <label class="c">Własny kolor <input id="own" type="color"></label>
  <div class="row" id="fb"><button id="rot">Obróć</button><button id="del">Usuń</button></div>
 </section>
-<canvas id="cam" width="320" height="180" hidden></canvas>
+<div id="cam" hidden><video id="vid" playsinline webkit-playsinline muted autoplay></video><canvas id="dots"></canvas><p id="hs" role="status"></p></div>
 <div id="msg">Wczytuję model…</div>
 
 <script type="module">
@@ -355,30 +356,36 @@ addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;c
 /* ---------- DŁONIE (MediaPipe) ---------- */
 // Kamera jest zablokowana w podglądzie osadzonym w ramce, więc przycisk pokazujemy tylko poza nim.
 if(self===top&&navigator.mediaDevices)$('hand').hidden=false;
-const HB='https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';let hands,stream,video,busy=false,fails=0;const tracks=[];
+const HB='https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';let hands,stream,busy=false,fails=0,t0=0,got=0;const video=$('vid'),hs=t=>{if($('hs').textContent!==t)$('hs').textContent=t};video.muted=true;const tracks=[];
 const loadHands=()=>new Promise((ok,no)=>{const s=document.createElement('script');s.src=HB+'hands.js';s.integrity='sha384-oHwoZ9HyKv5ark5VOH+XWdbNfmhYtptAOBuV8plz6mAfXvTA6d8fULuYllWouEK2';s.crossOrigin='anonymous';s.onload=ok;s.onerror=()=>no(new Error('Nie wczytano śledzenia dłoni.'));document.head.append(s)});
 function drop(t){up(t.id,1);t.el.remove();tracks.splice(tracks.indexOf(t),1)}
-function onHands(res){if(!stream)return;const vw=video.videoWidth||16,vh=video.videoHeight||9,x=$('cam').getContext('2d');x.drawImage(video,0,0,320,180);
+function onHands(res){if(!stream)return;got=performance.now();const vw=video.videoWidth||16,vh=video.videoHeight||9,D=$('dots'),x=D.getContext('2d');D.width=320;D.height=Math.round(320*vh/vw);
   const seen=new Set();for(const l of res.multiHandLandmarks||[]){const d=(a,b)=>Math.hypot((l[a].x-l[b].x)*vw,(l[a].y-l[b].y)*vh),span=d(4,8)/Math.max(1,d(0,9));
-    x.fillStyle='#46d9f2';for(const p of l)x.fillRect(p.x*320-2,p.y*180-2,4,4);
+    x.fillStyle='#46d9f2';for(const p of l)x.fillRect(p.x*320-2,p.y*D.height-2,5,5);
     // środkowe 80% kadru obejmuje cały ekran
     const sx=((1-(l[4].x+l[8].x)/2)-.1)/.8*innerWidth,sy=((l[4].y+l[8].y)/2-.1)/.8*innerHeight;
     let t=tracks.filter(t=>!seen.has(t)).sort((a,b)=>Math.hypot(a.x-sx,a.y-sy)-Math.hypot(b.x-sx,b.y-sy))[0];
     if(!t){const el=document.createElement('div');el.className='cur';document.body.append(el);t={id:'h'+uid++,x:sx,y:sy,on:false,el,miss:0};tracks.push(t)}
     seen.add(t);t.miss=0;t.x+=(sx-t.x)*.4;t.y+=(sy-t.y)*.4;t.el.style.left=t.x+'px';t.el.style.top=t.y+'px';
-    if(!t.on&&span<.38){t.on=true;down(t.id,t.x,t.y)}else if(t.on&&span>.6){t.on=false;up(t.id)}else if(t.on)move(t.id,t.x,t.y);t.el.classList.toggle('on',t.on)}
-  for(const t of[...tracks])if(!seen.has(t)&&++t.miss>6)drop(t)}
-function handsOff(){stream?.getTracks().forEach(t=>t.stop());stream=null;for(const t of[...tracks])drop(t);$('cam').hidden=true;$('hand').setAttribute('aria-pressed',false)}
-$('hand').onclick=async()=>{if(stream)return handsOff();$('hand').disabled=true;say('Uruchamiam kamerę…',0);try{
-  if(!hands){if(!self.Hands)await loadHands();hands=new self.Hands({locateFile:f=>HB+f});hands.setOptions({maxNumHands:2,modelComplexity:1,minDetectionConfidence:.65,minTrackingConfidence:.6});hands.onResults(onHands)}
-  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:960},height:{ideal:540}},audio:false});video??=Object.assign(document.createElement('video'),{muted:true,playsInline:true});video.srcObject=stream;await video.play();fails=0;$('cam').hidden=false;$('hand').setAttribute('aria-pressed',true);say('Uszczypnij mebel i przesuń. Uszczypnij puste miejsce, aby obrócić dom. Dwie dłonie przybliżają.',8000)
- }catch(e){handsOff();say(e.name==='NotAllowedError'?'Brak zgody na kamerę. Zezwól na nią w ustawieniach przeglądarki.':'Nie udało się włączyć dłoni: '+e.message,7000)}$('hand').disabled=false};
+    if(!t.on&&span<.45){t.on=true;down(t.id,t.x,t.y)}else if(t.on&&span>.65){t.on=false;up(t.id)}else if(t.on)move(t.id,t.x,t.y);t.el.classList.toggle('on',t.on)}
+  for(const t of[...tracks])if(!seen.has(t)&&++t.miss>6)drop(t);
+  const on=tracks.filter(t=>t.on).length;hs(!tracks.length?'Pokaż całą dłoń do kamery':on>1?'Dwie dłonie: przybliżanie':drag?'Trzymasz: '+FT[drag.f.t][0].toLowerCase():on?'Obracanie domu':'Widzę dłoń. Zetknij kciuk z palcem wskazującym')}
+function handsOff(){R.setPixelRatio(Math.min(devicePixelRatio,2));size();stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;for(const t of[...tracks])drop(t);$('cam').hidden=true;$('hand').setAttribute('aria-pressed',false)}
+$('hand').onclick=async()=>{if(stream)return handsOff();$('hand').disabled=true;let step='kamera';try{
+  // Najpierw kamera, zaraz po dotknięciu. Element wideo jest widoczny, bo Safari nie odświeża wideo spoza strony.
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false});
+  stream.getVideoTracks()[0].addEventListener('ended',handsOff);$('cam').hidden=false;video.srcObject=stream;hs('Kamera włączona');await video.play();
+  step='biblioteka';hs('Wczytuję rozpoznawanie dłoni…');
+  if(!hands){if(!self.Hands)await loadHands();const h=new self.Hands({locateFile:f=>HB+f});h.setOptions({maxNumHands:2,modelComplexity:1,minDetectionConfidence:.6,minTrackingConfidence:.55});h.onResults(onHands);await h.initialize();hands=h}
+  if(!stream)return;fails=0;got=0;t0=performance.now();R.setPixelRatio(Math.min(devicePixelRatio,1.25));size();$('hand').setAttribute('aria-pressed',true);say('Uszczypnij mebel i przesuń. Uszczypnij inne miejsce, aby obrócić dom. Dwie dłonie przybliżają.',7000)
+ }catch(e){handsOff();say(e.name==='NotAllowedError'?'Brak zgody na kamerę. Zezwól na nią w ustawieniach strony w przeglądarce i spróbuj ponownie.':`Dłonie nie ruszyły (${step}): ${e.name||''} ${e.message||e}`,0)}finally{$('hand').disabled=false}};
 
 /* ---------- PĘTLA ---------- */
 function size(){const w=innerWidth,h=innerHeight;R.setSize(w,h,false);cam.aspect=w/h;cam.setViewOffset(w,h,0,$('dock').offsetHeight*.42,w,h);document.documentElement.style.setProperty('--dock',$('dock').offsetHeight+'px');dirty=true}
 addEventListener('resize',size);const calm=matchMedia('(prefers-reduced-motion:reduce)');
 function frame(){requestAnimationFrame(frame);
-  if(stream&&!busy&&video.readyState>1){busy=true;hands.send({image:video}).then(()=>fails=0,e=>{if(++fails>4){handsOff();say('Śledzenie dłoni przestało działać: '+e.message)}}).finally(()=>busy=false)}
+  if(stream&&hands&&t0&&!got&&performance.now()-t0>25000){t0=0;hs(`Brak odpowiedzi. Wideo: ${video.videoWidth}×${video.videoHeight}, stan ${video.readyState}, błędy ${fails}`)}
+  if(stream&&hands&&!busy&&video.readyState>1){busy=true;hands.send({image:video}).then(()=>fails=0,e=>{if(++fails>4){handsOff();say('Śledzenie dłoni przestało działać: '+(e?.message||e),0)}}).finally(()=>busy=false)}
   const e=calm.matches?1:.1;MODES[mode][1].forEach((v,i)=>{if(Math.abs(v-lift[i])>.004){lift[i]+=(v-lift[i])*e;dirty=true}else lift[i]=v;G[i+1].position.y=lift[i];G[i+1].visible=vis(i+1)||lift[i]<MODES[mode][1][i]-.6});
   if(fly){V.r+=(to.r-V.r)*e;V.ph+=(to.ph-V.ph)*e;V.t.lerp(to.t,e);dirty=true;if(Math.abs(to.r-V.r)<.02&&Math.abs(to.ph-V.ph)<.002&&V.t.distanceTo(to.t)<.01)fly=0}
   if(!dirty)return;dirty=false;
