@@ -32,3 +32,7 @@ Usuwa je **Wyczyść wątek** (jeden kafelek) lub **Reset kafelków** (wszystkie
 
 `dom.html` to osobna strona z modelem 3D domu (Three.js) i tym samym sterowaniem dłońmi.
 Kolory, meble i warianty A/B/C zapisują się w `localStorage` przeglądarki.
+
+Przycisk **Głos** włącza polecenia po polsku, np. „Jarvis, zdejmij dach” albo „pomaluj dach na czerwono”.
+Pełną listę przykładów podaje polecenie „pomoc”. Rozpoznawanie mowy zapewnia przeglądarka,
+więc dźwięk może trafiać na serwery jej producenta. Kod nie wysyła go nigdzie indziej.

@@ -38,6 +38,15 @@ nav,#tools{display:flex;gap:6px;flex-wrap:wrap}
 .row{display:flex;gap:6px}.row>*{flex:1}
 label.c{display:flex;align-items:center;justify-content:space-between;gap:8px}
 input[type=color]{width:64px;height:36px;border:0;background:none;padding:0}
+#voice{position:fixed;left:16px;bottom:calc(var(--dock,180px) + 24px);width:min(350px,calc(100vw - 260px));background:var(--p);border:1px solid var(--l);border-radius:12px;padding:12px 14px}
+.hands #voice{left:222px;width:min(350px,calc(100vw - 460px))}
+#voice p{margin:6px 0 0}#heard{color:var(--dim)}#heard:empty,#said:empty{display:none}
+#voice .top{display:flex;gap:10px;align-items:center}
+#orb{width:22px;height:22px;flex:none;border-radius:50%;border:3px solid var(--c);background:radial-gradient(#46d9f2,#0b3a47)}
+.awake #orb{box-shadow:0 0 0 5px #46d9f255,0 0 24px var(--c);animation:orb 1s infinite alternate}.talking #orb{background:#fff;box-shadow:0 0 24px #fff}
+@keyframes orb{to{transform:scale(1.18)}}
+#cmd{display:flex;gap:6px;margin-top:10px}#cmdt{flex:1;font:16px "Chakra Petch",sans-serif;color:var(--ink);background:#07131c;border:1px solid var(--l);border-radius:8px;padding:0 10px;min-height:44px}
+@media(prefers-reduced-motion:reduce){.awake #orb{animation:none}}
 #msg{position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);background:var(--p);border:1px solid var(--l);border-radius:10px;padding:12px 18px;max-width:min(90vw,420px);text-align:center;pointer-events:none}
 #cam{position:fixed;right:16px;bottom:calc(var(--dock,180px) + 24px);width:200px;border:1px solid var(--l);border-radius:8px;background:var(--p);overflow:hidden;pointer-events:none}
 #cam video{display:block;width:100%;transform:scaleX(-1)}#cam canvas{position:absolute;left:0;top:0;width:100%;transform:scaleX(-1)}#hs{margin:0;padding:6px 8px;font-size:13px;line-height:1.25}
@@ -51,7 +60,7 @@ button{transition:transform .15s,box-shadow .15s}
 .hands #modes{position:fixed;left:16px;top:84px;flex-direction:column;flex-wrap:nowrap;gap:12px;width:190px;overflow:visible}
 .hands #modes button{display:block;min-height:64px;font-size:19px;text-align:left;padding:0 18px}
 .hands #card button{min-height:56px}.hands #x{min-height:56px;width:56px}
-@media(max-width:760px){.hands #modes{width:140px;top:70px;gap:8px}.hands #modes button{min-height:52px;font-size:16px;padding:0 12px}}
+@media(max-width:760px){#voice,.hands #voice{left:16px;right:16px;width:auto;bottom:auto;top:62px}.voice #cam{top:230px}.hands #modes{width:140px;top:70px;gap:8px}.voice.hands #modes{top:230px}.hands #modes button{min-height:52px;font-size:16px;padding:0 12px}}
 @media(max-height:640px){.hands #modes{gap:6px}.hands #modes button{min-height:46px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}button.hit{animation:none}}
 .cur.on{background:#46d9f288;width:22px;height:22px;margin:-11px}
@@ -72,6 +81,7 @@ button{transition:transform .15s,box-shadow .15s}
  <nav id="modes" aria-label="Widok"></nav>
  <div id="tools">
   <button id="hand" hidden aria-pressed="false">Sterowanie dłońmi</button>
+  <button id="mic" hidden aria-pressed="false">Głos</button>
   <button id="sens" hidden></button>
   <button id="holo" aria-pressed="false">Hologram</button>
   <select id="add" aria-label="Dodaj mebel"></select>
@@ -93,6 +103,11 @@ button{transition:transform .15s,box-shadow .15s}
  <div class="row" id="fb"><button id="rot">Obróć</button><button id="del">Usuń</button></div>
 </section>
 <div id="cam" hidden><video id="vid" playsinline webkit-playsinline muted autoplay></video><canvas id="dots"></canvas><p id="hs" role="status"></p></div>
+<section id="voice" hidden>
+ <div class="top"><i id="orb"></i><b id="vs" role="status"></b></div>
+ <p id="heard"></p><p id="said"></p>
+ <form id="cmd"><input id="cmdt" autocomplete="off" enterkeyhint="send" placeholder="Możesz też wpisać" aria-label="Polecenie"><button>OK</button></form>
+</section>
 <div id="msg">Wczytuję model…</div>
 
 <script type="module">
@@ -316,19 +331,20 @@ $('del').onclick=()=>{const f=cur();mark();st().furn=st().furn.filter(o=>o!==f);
 $('undo').disabled=true;$('undo').onclick=()=>{data.v[data.cur]=JSON.parse(hist.pop());$('undo').disabled=!hist.length;sel=null;applyAll();save();show()};
 $('reset').onclick=()=>{mark();data.v[data.cur]=blank();sel=null;applyAll();save();show();say('Przywrócono projekt. „Cofnij” oddaje Twoje zmiany.')};
 $('add').innerHTML='<option value="">Dodaj mebel</option>'+Object.entries(FT).map(([k,v])=>`<option value="${k}">${v[0]}</option>`).join('');
-$('add').onchange=e=>{const t=e.target.value;e.target.value='';if(!t)return;if(mode==='dom'||mode==='roz')setMode('parter');const fl=mode==='poddasze'?1:0;mark();
-  const f={id:uid++,t,x:3,z:3,r:0,f:fl};search:for(const [x1,z1,x2,z2] of ROOMS.filter(r=>r[0]===fl).map(r=>r[4].map(v=>v/100)))for(let r=0;r<2;r++)for(let x=x1+.3;x<x2;x+=.2)for(let z=z1+.3;z<z2;z+=.2){f.x=x;f.z=z;f.r=r;if(!st().furn.length||!clash(f))break search}
-  st().furn.push(f);addMesh(f);sel={f:f.id};save();show()};
+function addFurn(t,room=-1){const fl=room>=0?ROOMS[room][0]:mode==='poddasze'?1:0;if(room>=0||mode==='dom'||mode==='roz')setMode(fl?'poddasze':'parter');
+  const f={id:uid++,t,x:3,z:3,r:0,f:fl};let ok=false;search:for(const [x1,z1,x2,z2] of (room>=0?[ROOMS[room]]:ROOMS.filter(r=>r[0]===fl)).flatMap(r=>r.slice(4)).map(a=>a.map(v=>v/100)))for(let r=0;r<2;r++)for(let x=x1+.3;x<x2;x+=.2)for(let z=z1+.3;z<z2;z+=.2){f.x=x;f.z=z;f.r=r;if(!clash(f)&&(room<0||foot(f).every(q=>q[0]>x1-.05&&q[1]>z1-.05&&q[2]<x2+.05&&q[3]<z2+.05))){ok=true;break search}}
+  if(!ok)return null;mark();st().furn.push(f);addMesh(f);sel={f:f.id};save();show();return f}
+$('add').onchange=e=>{const t=e.target.value;e.target.value='';if(t&&!addFurn(t))say('Na tym piętrze nie ma już miejsca na ten mebel.')};
 $('vars').innerHTML='ABC'.split('').map((c,i)=>`<button data-i="${i}" aria-label="Wariant ${c}">${c}</button>`).join('');
 const varUI=()=>{for(const b of $('vars').children)b.setAttribute('aria-pressed',+b.dataset.i===data.cur)};
 $('vars').onclick=e=>{const i=e.target.dataset.i;if(i===undefined)return;if(!data.v[i]){data.v[i]=JSON.parse(JSON.stringify(st()));say('Nowy wariant zaczyna się od kopii poprzedniego.')}data.cur=+i;hist.length=0;$('undo').disabled=true;sel=null;varUI();applyAll();save();show()};
 
 /* ---------- WIDOKI, HOLOGRAM ---------- */
 const MODES={dom:['Cały dom',[0,0],[0,2.6,0]],poddasze:['Bez dachu',[0,14],[0,2.6,0]],parter:['Parter',[14,20],[0,0,0]],roz:['Rozłóż',[3.4,7.6],[0,5.2,0]]};
-const lift=[0,0],V={th:.62,ph:1.12,r:31,t:new THREE.Vector3(0,2.6,0)},to={ph:1.12,r:31,t:new THREE.Vector3(0,2.6,0)};let fly=0;
+const lift=[0,0],V={th:.62,ph:1.12,r:31,t:new THREE.Vector3(0,2.6,0)},to={ph:1.12,r:31,t:new THREE.Vector3(0,2.6,0),th:.62};let fly=0;
 $('modes').innerHTML=Object.entries(MODES).map(([k,v])=>`<button data-m="${k}">${v[0]}</button>`).join('')+'<button class="hx" data-p="holo">Hologram</button><button class="hx" data-p="undo">Cofnij</button>';
 const fit=()=>Math.max(1,1.25/cam.aspect);
-function setMode(k){mode=k;for(const b of $('modes').querySelectorAll('[data-m]'))b.setAttribute('aria-pressed',b.dataset.m===k);to.t.set(...MODES[k][2]);to.r=(k==='roz'?40:k==='dom'?31:30)*fit();to.ph=k==='dom'?1.12:k==='roz'?1.2:.42;fly=1;
+function setMode(k){mode=k;for(const b of $('modes').querySelectorAll('[data-m]'))b.setAttribute('aria-pressed',b.dataset.m===k);to.th=V.th;to.t.set(...MODES[k][2]);to.r=(k==='roz'?40:k==='dom'?31:30)*fit();to.ph=k==='dom'?1.12:k==='roz'?1.2:.42;fly=1;
   labels[0].forEach(s=>s.visible=k==='parter');labels[1].forEach(s=>s.visible=k==='poddasze');
   const f=cur();if(f&&(k==='dom'||(k==='parter'&&f.f===1)||(k==='poddasze'&&f.f===0)))sel=null;show();dirty=true}
 $('modes').onclick=e=>{const d=e.target.dataset;if(d.m)setMode(d.m);if(d.p)$(d.p).click()};
@@ -408,6 +424,79 @@ $('hand').onclick=async()=>{if(stream)return handsOff();$('hand').disabled=true;
   if(!stream)return;fails=0;got=0;t0=performance.now();document.body.classList.add('hands');$('sens').hidden=false;R.setPixelRatio(Math.min(devicePixelRatio,1.25));size();$('hand').setAttribute('aria-pressed',true);say('Zatrzymaj dłoń na przycisku z lewej, aż kółko się wypełni. Uszczypnij mebel, aby go przesunąć, albo inne miejsce, aby obrócić dom.',8000)
  }catch(e){handsOff();say(e.name==='NotAllowedError'?'Brak zgody na kamerę. Zezwól na nią w ustawieniach strony w przeglądarce i spróbuj ponownie.':`Dłonie nie ruszyły (${step}): ${e.name||''} ${e.message||e}`,0)}finally{$('hand').disabled=false}};
 
+/* ---------- POLECENIA ---------- */
+const plain=t=>t.toLowerCase().replace(/ł/g,'l').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9:, ]/g,' ').replace(/\s+/g,' ').trim();
+const HUE=[['bial','#f1eee8','biały'],['krem|bez(?=ow)','#d8cfbf','beżowy'],['jasnoszar|jasno szar|jasny szar','#b9b4aa','jasnoszary'],['grafit|antracyt|ciemnoszar|ciemno szar','#4b5158','grafitowy'],['szar','#8a8f94','szary'],['czarn','#23272b','czarny'],['braz','#8c5530','brązowy'],['czerwon|cegl','#9c3b2e','czerwony'],['pomaranc','#c8692b','pomarańczowy'],['niebiesk|granat','#33566e','niebieski'],['zielon','#5e7a5a','zielony'],['zolt','#d9a441','żółty']];
+const FURN=[['sof[aeyi]|kanap|narozni','sofa'],['stolik','stolik'],['telewizor|rtv','rtv'],['fotel','fotel'],['biurk','biurko'],['lozk\\w* (pojed|jednoos|male)|(pojed|jednoos|mal)\\w* lozk','lozko1'],['lozk','lozko2'],['szaf(?!k)','szafa'],['regal','regal'],['samochod|\\baut[oae]','auto'],['\\bstol','stol']];
+const PART=[['\\bdach','dach'],['okladzin|drewn','drewno'],['\\bokn|\\bokien|\\bram[yae]? ?ok','stolarka'],['bram','brama'],['drzwi','drzwi'],['scian\\w* (wewn|w srodku)','sciany'],['elewacj|tynk|scian\\w* zewn|\\bdom\\b','elewacja'],['scian','sciany'],['schod','schody'],['blat','blat'],['szafk|front','kuchnia'],['cokol','cokol'],['taras','taras']];
+const PLACE=[['nad garazem',14],['prawy pokoj|pokoj\\w* praw|prawym pokoj',15],['lewy pokoj|pokoj\\w* lew|lewym pokoj',16],['salon',0],['kuchni',1],['spizar',2],['wiatrolap',3],['lazien',5,13],['pralni',6],['garderob',7,12],['kotlown',8],['garaz',9],['\\bhall?u?\\b|korytarz',10],['sypialni',11],['gabinet|pokoj\\w* na (dole|parterze)|\\bpokoj',4]];
+const has=(t,re)=>new RegExp(re).test(t),find=(L,t)=>L.find(l=>has(t,l[0]));
+const upst=t=>has(t,'gorze|gorn|pietr|poddasz')||(mode==='poddasze'&&!has(t,'parter|dole|doln'));
+const place1=t=>{const p=find(PLACE,t);return p?(p[2]&&upst(t)?p[2]:p[1]):-1};
+function lookAt(i){const r=ROOMS[i],a=r[4];setMode(r[0]?'poddasze':'parter');to.t.set((a[0]+a[2])/200-7.8,r[0]?F1:0,(a[1]+a[3])/200-4.5);to.r=13*fit()}
+function target(t){const k=find(FURN,t),L=st().furn,s=cur();if(!k)return s;const M=L.filter(f=>f.t===k[1]||(k[1]==='lozko2'&&f.t==='lozko1')),i=place1(t),fl=mode==='poddasze'?1:0;if(s&&M.includes(s))return s;
+  if(i>=0){const a=ROOMS[i].slice(4),n=M.find(f=>f.f===ROOMS[i][0]&&a.some(q=>f.x*100>q[0]&&f.x*100<q[2]&&f.z*100>q[1]&&f.z*100<q[3]));if(n)return n}return M.find(f=>f.f===fl)||M[0]}
+const setSun=o=>{for(const k in o){data.sun[k]=o[k];$(k).value=o[k]}sunSet();save()};
+const pickF=f=>{if((f.f===1)!==(mode==='poddasze')||mode==='dom'||mode==='roz')setMode(f.f?'poddasze':'parter');sel={f:f.id};show()};
+const HELP='Powiedz na przykład: zdejmij dach, pokaż kuchnię, pomaluj dach na czerwono, dodaj fotel w salonie, przesuń stół w lewo o pół metra, pokaż dom wieczorem, albo cofnij.';
+// Jedno polecenie. Zwraca odpowiedź albo null, gdy nie rozumie.
+function act(t){let m;const hue=find(HUE,t),off=has(t,'wylacz|zamknij|zgas|bez hologram');
+  if(has(t,'pomoc|co umiesz|co potrafisz|jakie polecenia'))return HELP;
+  if(has(t,'\\bmikrofon|przestan sluchac|koniec sluchania|wylacz glos')){setTimeout(voiceOff,1800);return'Wyłączam nasłuch.'}
+  if(has(t,'cofnij')){if($('undo').disabled)return'Nie ma czego cofnąć.';$('undo').click();return'Cofnięte.'}
+  if(has(t,'przywroc|zresetuj|od nowa')){$('reset').click();return'Przywrócono projekt. Możesz to cofnąć.'}
+  if(m=t.match(/wariant\w* (a|be?|ce?)\b/)){const i='abc'.indexOf(m[1][0]);$('vars').children[i].click();return'Wariant '+'ABC'[i]+'.'}
+  if(has(t,'hologram')){if(holo===off)$('holo').click();return off?'Hologram wyłączony.':'Hologram włączony.'}
+  if(has(t,'dlon|\\brece|\\brak\\b')){if(!stream===off)return off?'Dłonie są już wyłączone.':'Dłonie już działają.';$('hand').click();return off?'Wyłączam sterowanie dłońmi.':'Włączam sterowanie dłońmi.'}
+  if(has(t,'\\bile\\b|metraz|powierzchni|jak duz')){const i=place1(t);if(i<0)return'Dom ma 134,99 metra kwadratowego powierzchni użytkowej.';lookAt(i);const r=ROOMS[i];return/\d/.test(r[2])?`${r[1]}: ${r[2]} metra kwadratowego.`:'Ta garderoba jest wliczona w metraż sypialni.'}
+  if(hue){let k=null;if(has(t,'podlog')){const i=place1(t);if(i<0&&!has(t,'wszystk')&&sel?.k?.[0]!=='p')return'W którym pomieszczeniu?';if(has(t,'wszystk')&&i<0){mark();ROOMS.forEach((r,j)=>{st().colors['p'+j]=hue[1];mats['p'+j].color.set(hue[1])});save();show();return'Wszystkie podłogi: '+hue[2]+'.'}if(i>=0){lookAt(i);k='p'+i}else k=sel.k}
+    else{const f=find(FURN,t)&&target(t);if(f){pickF(f);paint(hue[1]);return`${FT[f.t][0]}, kolor ${hue[2]}.`}if(find(FURN,t))return'Nie ma takiego mebla.';k=find(PART,t)?.[1]||(sel?sel.k:null)}
+    if(!k&&!sel)return'Co mam pomalować?';if(k){if(k==='dach'&&(mode==='parter'||mode==='poddasze'))setMode('dom');if(/sciany|schody|blat|kuchnia/.test(k)&&mode==='dom')setMode('parter');sel={k}}paint(hue[1]);return(k?(k[0]==='p'&&ROOMS[+k.slice(1)]?'Podłoga, '+ROOMS[+k.slice(1)][1].toLowerCase():NAMES[k]):'Gotowe')+', kolor '+hue[2]+'.'}
+  if(has(t,'\\bdodaj|\\bdostaw|\\bwstaw|\\bpostaw')){const k=find(FURN,t);if(!k)return'Jaki mebel dodać? Mam na przykład fotel, stół, łóżko, szafę, regał i biurko.';const i=place1(t),f=addFurn(k[1],i);return f?FT[k[1]][0]+' dodany'+(i>=0?': '+ROOMS[i][1].toLowerCase():'')+'.':'Nie ma tu miejsca na: '+FT[k[1]][0].toLowerCase()+'.'}
+  if(has(t,'\\busun|\\bwyrzuc|\\bzabierz')&&(find(FURN,t)||(cur()&&!has(t,'dach')))){const f=target(t);if(!f)return'Nie ma takiego mebla.';pickF(f);const n=FT[f.t][0];$('del').click();return n+' usunięty. Możesz to cofnąć.'}
+  const left=has(t,'\\blew'),right=has(t,'\\bpraw'),front=has(t,'przod|do mnie|blizej'),back=has(t,'\\btyl|dalej|do tylu');
+  if(has(t,'przesun|\\bprzestaw')){const f=target(t);if(!f)return find(FURN,t)?'Nie ma takiego mebla.':'Co mam przesunąć?';if(!(left||right||front||back)){pickF(f);return'W którą stronę?'}
+    let d=.5;if(m=t.match(/(\d+)(?:[,.](\d+))? ?(cm|centym|m\b|metr)/))d=parseFloat(m[1]+'.'+(m[2]||0))*(m[3][0]==='c'?.01:1);else if(has(t,'pol metra'))d=.5;else if(has(t,'poltora metra'))d=1.5;else if(has(t,'dwa metry'))d=2;else if(has(t,'\\bmetr'))d=1;else if(has(t,'troche|kawalek'))d=.2;
+    pickF(f);mark();const w=(right?1:left?-1:0)*d,g=(front?1:back?-1:0)*d,c=Math.cos(V.th),q=Math.sin(V.th);f.x=Math.max(.4,Math.min(15.3,f.x+w*c+g*q));f.z=Math.max(-3,Math.min(12,f.z-w*q+g*c));place(f);save();show();return clash(f)||'Przesunięte.'}
+  if(has(t,'obroc|\\bkrec|zakrec')){const f=find(FURN,t)?target(t):has(t,'\\bdom')||left||right?null:cur();if(find(FURN,t)&&!f)return'Nie ma takiego mebla.';if(f){pickF(f);$('rot').click();return clash(f)||'Obrócone.'}
+    Object.assign(to,{r:V.r,ph:V.ph,th:V.th+(has(t,'tyl')?Math.PI:left?.8:-.8)});to.t.copy(V.t);fly=1;return'Obracam dom.'}
+  if(has(t,'przybliz|powieksz|oddal|pomniejsz')){const i=place1(t);if(i>=0&&has(t,'przybliz')){lookAt(i);return ROOMS[i][1]+'.'}Object.assign(to,{r:Math.max(7,Math.min(90,V.r*(has(t,'oddal|pomniejsz')?1.45:.68))),ph:V.ph,th:V.th});to.t.copy(V.t);fly=1;return has(t,'oddal|pomniejsz')?'Oddalam.':'Przybliżam.'}
+  if(m=t.match(/(?:godzin\w*|\bo\b|na) (\d{1,2})(?::(\d\d))?/)){const h=Math.max(4,Math.min(22,+m[1]+(+(m[2]||0))/60));setSun({hour:h});return'Godzina '+$('hourv').textContent+'.'}
+  const S=[['\\blat[oae]\\b|\\bletni',{season:'23.4'},'Lato'],['\\bzim',{season:'-23.4'},'Zima'],['wiosn|jesien',{season:'0'},'Wiosna lub jesień'],['\\bnoc|zmrok|wieczor',{hour:21.5},'Wieczór'],['\\brano|\\bporank|\\bswit',{hour:7},'Poranek'],['poludni\\w*|\\bdzien',{hour:12},'Południe']];
+  let told='';for(const [re,o,n] of S)if(has(t,re)){setSun(o);told+=(told?', ':'')+n}
+  const view=has(t,'zdejmij|podnies')&&has(t,'dach')||has(t,'bez dach|usun dach|poddasz|pietr|\\bgor[ey]\\b')&&place1(t)<0?'poddasze':has(t,'parter|\\bdol\\b')&&place1(t)<0?'parter':has(t,'rozloz|rozbierz|rozdziel|rozsun|rozstrzel')?'roz':has(t,'caly dom|zaloz dach|zloz|zamknij dach|z zewnatrz')||has(t,'pokaz\\w* (mi )?dom')?'dom':null;
+  if(view){setMode(view);return(told?told+'. ':'')+({poddasze:'Dach zdjęty.',parter:'Parter.',roz:'Rozkładam dom.',dom:'Cały dom.'})[view]}
+  if(told)return told+'.';
+  const f=find(FURN,t);if(f&&has(t,'wybierz|zaznacz|pokaz|zlap')){const g=target(t);if(!g)return'Nie ma takiego mebla.';pickF(g);return FT[g.t][0]+'.'}
+  const i=place1(t);if(i>=0&&has(t,'pokaz|gdzie|idz|przejdz|zobacz|otworz|^\\w+$')){lookAt(i);return ROOMS[i][1]+'.'}
+  return null}
+function command(raw){const t=plain(raw);if(!t)return null;const whole=t.split(/ (?:i|oraz|potem|a potem|i potem) /);if(whole.length===1)return act(t);
+  const out=whole.map(act).filter(Boolean);return out.length?out.join(' '):null}
+
+/* ---------- GŁOS ---------- */
+const SR=self.SpeechRecognition||self.webkitSpeechRecognition,WAKE=/\b(?:j|dz|dj|g|cz)[aeo]r[vwf]i[szc]\w*/,AWAKE=9000;
+let von=false,rec=null,awakeTill=0,talking=false,buf='',settle=0,errs=0,restart=0;
+const vui=()=>{const a=Date.now()<awakeTill;$('voice').classList.toggle('awake',a&&!talking);$('voice').classList.toggle('talking',talking);$('vs').textContent=talking?'Jarvis mówi':a?'Słucham polecenia':'Powiedz „Jarvis”'};
+function wake(){awakeTill=Date.now()+AWAKE;vui();clearTimeout(wake.t);wake.t=setTimeout(vui,AWAKE+50)}
+function listen(){clearTimeout(restart);if(!von||talking||rec||!SR||document.hidden)return;const r=rec=new SR();buf='';r.lang='pl-PL';r.continuous=true;r.interimResults=true;
+  r.onresult=e=>{if(rec!==r)return;errs=0;buf=[...e.results].map(x=>x[0].transcript).join(' ').trim();$('heard').textContent=buf;const fin=e.results[e.results.length-1].isFinal;clearTimeout(settle);settle=setTimeout(()=>{if(rec===r)take()},fin?250:1100)};
+  r.onerror=e=>{if(rec!==r)return;if(e.error==='not-allowed'||e.error==='service-not-allowed'){voiceOff();say('Brak dostępu do rozpoznawania mowy. Zezwól na mikrofon dla tej strony, a na iPadzie włącz też Dyktowanie w Ustawieniach (Ogólne, Klawiatura).',0)}else if(e.error==='audio-capture'){voiceOff();say('Nie znaleziono mikrofonu.',0)}else if(e.error==='network')errs+=2};
+  r.onend=()=>{if(rec!==r)return;clearTimeout(settle);const b=buf;rec=null;if(b){finish(b)}if(!von)return;if(++errs>12){voiceOff();return say('Rozpoznawanie mowy ciągle się rozłącza. Sprawdź połączenie i włącz głos ponownie.',0)}if(!talking)restart=setTimeout(listen,Math.min(3000,250*errs))};
+  try{r.start()}catch(e){rec=null;restart=setTimeout(listen,800)}}
+function stopRec(){clearTimeout(settle);clearTimeout(restart);const r=rec;rec=null;buf='';try{r?.abort()}catch{}}
+function take(){const b=buf;stopRec();finish(b);if(!talking)restart=setTimeout(listen,300)}
+// Bez słowa „Jarvis” polecenie działa tylko w otwartym oknie nasłuchu
+function finish(raw){buf='';const t=plain(raw),w=t.match(WAKE);if(!w&&Date.now()>awakeTill)return;const c=w?t.slice(w.index+w[0].length).replace(/^[, ]+/,''):t;wake();if(!c)return reply('Słucham.');run(c)}
+function run(c){let a;try{a=command(c)}catch(e){console.error(e);a='Coś poszło nie tak.'}reply(a||'Nie rozumiem. Powiedz „pomoc”, a podam przykłady.')}
+function reply(t){$('said').textContent=t;const y=self.speechSynthesis;if(!von||!y)return;stopRec();y.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='pl-PL';u.pitch=.8;u.rate=1.08;const v=y.getVoices().find(v=>/^pl/i.test(v.lang));if(v)u.voice=v;talking=true;vui();let over=false;
+  const end=()=>{if(over||reply.u!==u)return;over=true;clearTimeout(tm);talking=false;if(von){wake();restart=setTimeout(listen,250)}};const tm=setTimeout(end,2500+t.length*95);reply.u=u;u.onend=u.onerror=end;y.speak(u)}
+function voiceOff(){von=false;talking=false;reply.u=null;awakeTill=0;stopRec();self.speechSynthesis?.cancel();$('voice').hidden=true;document.body.classList.remove('voice');$('mic').setAttribute('aria-pressed',false)}
+if(self===top)$('mic').hidden=false;
+$('mic').onclick=()=>{if(von)return voiceOff();von=true;errs=0;$('voice').hidden=false;document.body.classList.add('voice');$('mic').setAttribute('aria-pressed',true);$('heard').textContent='';msg.hidden=true;wake();
+  if(SR)reply('Słucham.');else{vui();$('said').textContent='Ta przeglądarka nie rozpoznaje mowy. Użyj Safari lub Chrome albo podyktuj polecenie w polu poniżej, mikrofonem z klawiatury.'}};
+$('cmd').onsubmit=e=>{e.preventDefault();const v=$('cmdt').value;$('cmdt').value='';if(!v.trim())return;$('heard').textContent=v;run(plain(v).replace(WAKE,'').replace(/^[, ]+/,''))};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopRec();else if(von)listen()});
+
 /* ---------- PĘTLA ---------- */
 function size(){const w=innerWidth,h=innerHeight;R.setSize(w,h,false);cam.aspect=w/h;cam.setViewOffset(w,h,0,$('dock').offsetHeight*.42,w,h);document.documentElement.style.setProperty('--dock',$('dock').offsetHeight+'px');dirty=true}
 addEventListener('resize',size);const calm=matchMedia('(prefers-reduced-motion:reduce)');
@@ -415,13 +504,13 @@ function frame(){requestAnimationFrame(frame);
   if(stream&&hands&&t0&&!got&&performance.now()-t0>25000){t0=0;hs(`Brak odpowiedzi. Wideo: ${video.videoWidth}×${video.videoHeight}, stan ${video.readyState}, błędy ${fails}`)}
   if(stream&&hands&&!busy&&video.readyState>1){busy=true;hands.send({image:video}).then(()=>fails=0,e=>{if(++fails>4){handsOff();say('Śledzenie dłoni przestało działać: '+(e?.message||e),0)}}).finally(()=>busy=false)}
   const e=calm.matches?1:.1;MODES[mode][1].forEach((v,i)=>{if(Math.abs(v-lift[i])>.004){lift[i]+=(v-lift[i])*e;dirty=true}else lift[i]=v;G[i+1].position.y=lift[i];G[i+1].visible=vis(i+1)||lift[i]<MODES[mode][1][i]-.6});
-  if(fly){V.r+=(to.r-V.r)*e;V.ph+=(to.ph-V.ph)*e;V.t.lerp(to.t,e);dirty=true;if(Math.abs(to.r-V.r)<.02&&Math.abs(to.ph-V.ph)<.002&&V.t.distanceTo(to.t)<.01)fly=0}
+  if(fly){V.r+=(to.r-V.r)*e;V.ph+=(to.ph-V.ph)*e;V.th+=(to.th-V.th)*e;V.t.lerp(to.t,e);dirty=true;if(Math.abs(to.th-V.th)<.002&&Math.abs(to.r-V.r)<.02&&Math.abs(to.ph-V.ph)<.002&&V.t.distanceTo(to.t)<.01)fly=0}
   if(!dirty)return;dirty=false;
   const s=Math.sin(V.ph)*V.r;cam.position.set(V.t.x+Math.sin(V.th)*s,V.t.y+Math.cos(V.ph)*V.r,V.t.z+Math.cos(V.th)*s);cam.position.y=Math.max(.2,cam.position.y);cam.lookAt(V.t);R.render(S,cam)}
 size();V.r=31*fit();applyAll();varUI();sunSet();setMode('dom');save();
 say('Dotknij elementu, aby zmienić kolor. Zdejmij dach, aby przesuwać meble.',6000);
 document.fonts?.ready.then(size);
-self.__t={onHands,get mode(){return mode},st,items,clash,setMode,V,house,cam,G,get sel(){return sel}};
+self.__t={onHands,command,get to(){return to},get holo(){return holo},data,get mode(){return mode},st,items,clash,setMode,V,house,cam,G,get sel(){return sel}};
 frame();
 </script>
 </body>
