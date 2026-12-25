@@ -42,6 +42,18 @@ input[type=color]{width:64px;height:36px;border:0;background:none;padding:0}
 #cam{position:fixed;right:16px;bottom:calc(var(--dock,180px) + 24px);width:200px;border:1px solid var(--l);border-radius:8px;background:var(--p);overflow:hidden;pointer-events:none}
 #cam video{display:block;width:100%;transform:scaleX(-1)}#cam canvas{position:absolute;left:0;top:0;width:100%;transform:scaleX(-1)}#hs{margin:0;padding:6px 8px;font-size:13px;line-height:1.25}
 .cur{position:fixed;width:34px;height:34px;margin:-17px;border:2px solid var(--c);border-radius:50%;pointer-events:none}
+.cur::after{content:"";position:absolute;inset:-9px;border-radius:50%;background:conic-gradient(#fff calc(var(--d,0)*1%),#0000 0);-webkit-mask:radial-gradient(closest-side,#0000 78%,#000 80%);mask:radial-gradient(closest-side,#0000 78%,#000 80%)}
+button.aim{border-color:#fff;box-shadow:0 0 0 2px var(--c),0 0 26px var(--c);transform:scale(1.07)}
+button.hit{animation:hit .45s}
+@keyframes hit{0%{box-shadow:0 0 0 0 #fff}100%{box-shadow:0 0 0 40px #fff0}}
+button{transition:transform .15s,box-shadow .15s}
+.hx{display:none}
+.hands #modes{position:fixed;left:16px;top:84px;flex-direction:column;flex-wrap:nowrap;gap:12px;width:190px;overflow:visible}
+.hands #modes button{display:block;min-height:64px;font-size:19px;text-align:left;padding:0 18px}
+.hands #card button{min-height:56px}.hands #x{min-height:56px;width:56px}
+@media(max-width:760px){.hands #modes{width:140px;top:70px;gap:8px}.hands #modes button{min-height:52px;font-size:16px;padding:0 12px}}
+@media(max-height:640px){.hands #modes{gap:6px}.hands #modes button{min-height:46px}}
+@media(prefers-reduced-motion:reduce){button{transition:none}button.hit{animation:none}}
 .cur.on{background:#46d9f288;width:22px;height:22px;margin:-11px}
 @media(max-width:760px){
  h1{font-size:22px}header p{font-size:13px}
@@ -60,6 +72,7 @@ input[type=color]{width:64px;height:36px;border:0;background:none;padding:0}
  <nav id="modes" aria-label="Widok"></nav>
  <div id="tools">
   <button id="hand" hidden aria-pressed="false">Sterowanie dłońmi</button>
+  <button id="sens" hidden></button>
   <button id="holo" aria-pressed="false">Hologram</button>
   <select id="add" aria-label="Dodaj mebel"></select>
   <button id="undo">Cofnij</button>
@@ -313,12 +326,12 @@ $('vars').onclick=e=>{const i=e.target.dataset.i;if(i===undefined)return;if(!dat
 /* ---------- WIDOKI, HOLOGRAM ---------- */
 const MODES={dom:['Cały dom',[0,0],[0,2.6,0]],poddasze:['Bez dachu',[0,14],[0,2.6,0]],parter:['Parter',[14,20],[0,0,0]],roz:['Rozłóż',[3.4,7.6],[0,5.2,0]]};
 const lift=[0,0],V={th:.62,ph:1.12,r:31,t:new THREE.Vector3(0,2.6,0)},to={ph:1.12,r:31,t:new THREE.Vector3(0,2.6,0)};let fly=0;
-$('modes').innerHTML=Object.entries(MODES).map(([k,v])=>`<button data-m="${k}">${v[0]}</button>`).join('');
+$('modes').innerHTML=Object.entries(MODES).map(([k,v])=>`<button data-m="${k}">${v[0]}</button>`).join('')+'<button class="hx" data-p="holo">Hologram</button><button class="hx" data-p="undo">Cofnij</button>';
 const fit=()=>Math.max(1,1.25/cam.aspect);
-function setMode(k){mode=k;for(const b of $('modes').children)b.setAttribute('aria-pressed',b.dataset.m===k);to.t.set(...MODES[k][2]);to.r=(k==='roz'?40:k==='dom'?31:30)*fit();to.ph=k==='dom'?1.12:k==='roz'?1.2:.42;fly=1;
+function setMode(k){mode=k;for(const b of $('modes').querySelectorAll('[data-m]'))b.setAttribute('aria-pressed',b.dataset.m===k);to.t.set(...MODES[k][2]);to.r=(k==='roz'?40:k==='dom'?31:30)*fit();to.ph=k==='dom'?1.12:k==='roz'?1.2:.42;fly=1;
   labels[0].forEach(s=>s.visible=k==='parter');labels[1].forEach(s=>s.visible=k==='poddasze');
   const f=cur();if(f&&(k==='dom'||(k==='parter'&&f.f===1)||(k==='poddasze'&&f.f===0)))sel=null;show();dirty=true}
-$('modes').onclick=e=>e.target.dataset.m&&setMode(e.target.dataset.m);
+$('modes').onclick=e=>{const d=e.target.dataset;if(d.m)setMode(d.m);if(d.p)$(d.p).click()};
 const ghostM=new THREE.MeshBasicMaterial({color:'#1fa9c4',transparent:true,opacity:.07,depthWrite:false,side:THREE.DoubleSide});
 function ghost(o){if(!o.userData.e){o.userData.e=new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry,25),lineM(o.userData.f?.9:.42));o.userData.e.raycast=()=>{};o.add(o.userData.e)}o.userData.e.visible=holo;if(holo){o.userData.m??=o.material;if(!o.userData.f)o.material=ghostM;else{o.material.transparent=true;o.material.opacity=.35}}else{o.material=o.userData.m||o.material;if(o.userData.f){o.material.transparent=false;o.material.opacity=1}}o.castShadow=!holo&&!glass.includes(o.userData.k)}
 function setHolo(){statics.forEach(ghost);for(const g of items.values())g.children.filter(o=>o.isMesh).forEach(ghost);dirty=true}
@@ -343,11 +356,11 @@ function down(id,x,y,pan){P.set(id,{x,y,pan});fly=0;if(P.size===1){moved=0;start
   else{if(drag?.go){save();show()}drag=null;moved=99;const [a,b]=[...P.values()];pinch=Math.hypot(a.x-b.x,a.y-b.y)}}
 function move(id,x,y){const p=P.get(id);if(!p)return;const dx=x-p.x,dy=y-p.y;p.x=x;p.y=y;dirty=true;
   if(P.size>=2){const [a,b]=[...P.values()],d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch>10&&d>10)V.r=Math.max(7,Math.min(90,V.r*pinch/d));pinch=d;panBy(dx/2,dy/2);return}
-  moved=Math.max(moved,Math.hypot(x-start.x,y-start.y));if(moved<(String(id)[0]==='h'?16:6))return;
+  moved=Math.max(moved,Math.hypot(x-start.x,y-start.y));if(moved<(String(id)[0]==='h'?30:6))return;
   if(drag){aim(x,y);const q=floorHit(drag.f.f);if(!q)return;if(!drag.go){drag.go=true;hist.push(drag.was);$('undo').disabled=false}drag.f.x=Math.max(.4,Math.min(15.3,q.x+drag.dx-house.position.x));drag.f.z=Math.max(-3,Math.min(12,q.z+drag.dz-house.position.z));place(drag.f);show();return}
-  if(p.pan)panBy(dx,dy);else{V.th-=dx*.006;V.ph=Math.max(.08,Math.min(1.5,V.ph-dy*.005))}}
+  if(p.pan)panBy(dx,dy);else{const k=String(id)[0]==='h'?SENS[data.sens][2]:1;V.th-=dx*.006*k;V.ph=Math.max(.08,Math.min(1.5,V.ph-dy*.005*k))}}
 function panBy(dx,dy){const k=V.r*.0011,c=Math.cos(V.th),s=Math.sin(V.th);V.t.x+=(-dx*c-dy*s)*k;V.t.z+=(dx*s-dy*c)*k;V.t.clampLength(0,16);dirty=true}
-function up(id,cancel){if(!P.delete(id))return;if(!P.size){if(!cancel&&!drag&&moved<(String(id)[0]==='h'?16:6)){const h=under1(start.x,start.y);sel=h?.k?{k:h.k}:null;show()}if(drag?.go)save();drag=null}}
+function up(id,cancel){if(!P.delete(id))return;if(!P.size){if(!cancel&&!drag&&moved<(String(id)[0]==='h'?30:6)){const h=under1(start.x,start.y);sel=h?.k?{k:h.k}:null;show()}if(drag?.go)save();drag=null}}
 canvas.onpointerdown=e=>{try{canvas.setPointerCapture(e.pointerId)}catch{}down(e.pointerId,e.clientX,e.clientY,e.button===2||e.shiftKey)};
 canvas.onpointermove=e=>move(e.pointerId,e.clientX,e.clientY);canvas.onpointerup=e=>up(e.pointerId);canvas.onpointercancel=e=>up(e.pointerId,1);canvas.oncontextmenu=e=>e.preventDefault();
 canvas.addEventListener('wheel',e=>{e.preventDefault();fly=0;V.r=Math.max(7,Math.min(90,V.r*Math.exp(e.deltaY*.001)));dirty=true},{passive:false});
@@ -358,26 +371,41 @@ addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;c
 if(self===top&&navigator.mediaDevices)$('hand').hidden=false;
 const HB='https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/';let hands,stream,busy=false,fails=0,t0=0,got=0;const video=$('vid'),hs=t=>{if($('hs').textContent!==t)$('hs').textContent=t};video.muted=true;const tracks=[];
 const loadHands=()=>new Promise((ok,no)=>{const s=document.createElement('script');s.src=HB+'hands.js';s.integrity='sha384-oHwoZ9HyKv5ark5VOH+XWdbNfmhYtptAOBuV8plz6mAfXvTA6d8fULuYllWouEK2';s.crossOrigin='anonymous';s.onload=ok;s.onerror=()=>no(new Error('Nie wczytano śledzenia dłoni.'));document.head.append(s)});
-function drop(t){up(t.id,1);t.el.remove();tracks.splice(tracks.indexOf(t),1)}
-function onHands(res){if(!stream)return;got=performance.now();const vw=video.videoWidth||16,vh=video.videoHeight||9,D=$('dots'),x=D.getContext('2d');D.width=320;D.height=Math.round(320*vh/vw);
+// czułość: nazwa, wygładzanie (mniej = spokojniej), szybkość obrotu
+const SENS=[['mała',.6,.45],['średnia',1.2,.7],['duża',2.6,1]];data.sens??=0;
+const sensUI=()=>$('sens').textContent='Czułość: '+SENS[data.sens][0];sensUI();$('sens').onclick=()=>{data.sens=(data.sens+1)%3;sensUI();save()};
+// Filtr One Euro: mocno wygładza drżenie, a szybki ruch przepuszcza bez opóźnienia
+function calmMove(t,x,y,dt){const al=f=>1/(1+1/(2*Math.PI*f*dt));const vx=(x-t.rx)/dt,vy=(y-t.ry)/dt;t.rx=x;t.ry=y;t.v+=(Math.hypot(vx,vy)-t.v)*al(1);const a=al(SENS[data.sens][1]+.003*Math.max(0,t.v-60));t.x+=(x-t.x)*a;t.y+=(y-t.y)*a}
+// Przycisk pod dłonią, z marginesem, żeby łatwo było trafić
+const DWELL=1300;
+function aimed(t){let best=null,bd=18;for(const b of document.querySelectorAll('button')){if(b.disabled||b.id==='hand')continue;const q=b.getBoundingClientRect();if(!q.width)continue;const d=Math.hypot(Math.max(q.left-t.x,0,t.x-q.right),Math.max(q.top-t.y,0,t.y-q.bottom));if(d<bd){bd=d;best=b}}return best}
+function press(t,b){t.done=b;t.el.style.setProperty('--d',0);b.classList.remove('hit');void b.offsetWidth;b.classList.add('hit');setTimeout(()=>b.classList.remove('hit'),500);b.click()}
+function hover(t,b,now){if(b!==t.b){t.b?.classList.remove('aim');b?.classList.add('aim');t.b=b;t.since=now;if(b!==t.done)t.done=null}
+  const on=b&&b!==t.done&&!(b.dataset.m&&b.dataset.m===mode),p=on?Math.min(1,(now-t.since)/DWELL):0;t.el.style.setProperty('--d',Math.round(p*100));if(p===1)press(t,b)}
+function drop(t){t.b?.classList.remove('aim');up(t.id,1);t.el.remove();tracks.splice(tracks.indexOf(t),1)}
+function onHands(res){if(!stream)return;const now=performance.now(),dt=Math.max(.016,Math.min(.1,(now-(onHands.t||now))/1000));onHands.t=now;got=now;const vw=video.videoWidth||16,vh=video.videoHeight||9,D=$('dots'),x=D.getContext('2d');D.width=320;D.height=Math.round(320*vh/vw);
   const seen=new Set();for(const l of res.multiHandLandmarks||[]){const d=(a,b)=>Math.hypot((l[a].x-l[b].x)*vw,(l[a].y-l[b].y)*vh),span=d(4,8)/Math.max(1,d(0,9));
     x.fillStyle='#46d9f2';for(const p of l)x.fillRect(p.x*320-2,p.y*D.height-2,5,5);
     // środkowe 80% kadru obejmuje cały ekran
     const sx=((1-(l[4].x+l[8].x)/2)-.1)/.8*innerWidth,sy=((l[4].y+l[8].y)/2-.1)/.8*innerHeight;
     let t=tracks.filter(t=>!seen.has(t)).sort((a,b)=>Math.hypot(a.x-sx,a.y-sy)-Math.hypot(b.x-sx,b.y-sy))[0];
-    if(!t){const el=document.createElement('div');el.className='cur';document.body.append(el);t={id:'h'+uid++,x:sx,y:sy,on:false,el,miss:0};tracks.push(t)}
-    seen.add(t);t.miss=0;t.x+=(sx-t.x)*.4;t.y+=(sy-t.y)*.4;t.el.style.left=t.x+'px';t.el.style.top=t.y+'px';
-    if(!t.on&&span<.45){t.on=true;down(t.id,t.x,t.y)}else if(t.on&&span>.65){t.on=false;up(t.id)}else if(t.on)move(t.id,t.x,t.y);t.el.classList.toggle('on',t.on)}
+    if(!t){const el=document.createElement('div');el.className='cur';document.body.append(el);t={id:'h'+uid++,x:sx,y:sy,rx:sx,ry:sy,v:0,n:0,on:false,el,miss:0};tracks.push(t)}
+    seen.add(t);t.miss=0;if(!(t.on&&span>.45))calmMove(t,sx,sy,dt);t.el.style.left=t.x+'px';t.el.style.top=t.y+'px';
+    // Chwyt i puszczenie muszą potrwać trzy klatki, więc pojedyncze przekłamanie nic nie robi
+    const want=t.on?span<.62:span<.38;t.n=want===t.on?0:t.n+1;
+    if(t.n>=3){t.n=0;t.on=want;if(want){const b=aimed(t);if(b){t.ui=true;if(b!==t.done)press(t,b)}else{t.ui=false;down(t.id,t.x,t.y)}}else{if(!t.ui)up(t.id);t.ui=false}}
+    else if(t.on&&!t.ui)move(t.id,t.x,t.y);
+    hover(t,t.on?null:aimed(t),now);t.el.classList.toggle('on',t.on)}
   for(const t of[...tracks])if(!seen.has(t)&&++t.miss>6)drop(t);
-  const on=tracks.filter(t=>t.on).length;hs(!tracks.length?'Pokaż całą dłoń do kamery':on>1?'Dwie dłonie: przybliżanie':drag?'Trzymasz: '+FT[drag.f.t][0].toLowerCase():on?'Obracanie domu':'Widzę dłoń. Zetknij kciuk z palcem wskazującym')}
-function handsOff(){R.setPixelRatio(Math.min(devicePixelRatio,2));size();stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;for(const t of[...tracks])drop(t);$('cam').hidden=true;$('hand').setAttribute('aria-pressed',false)}
+  const on=tracks.filter(t=>t.on&&!t.ui).length,B=tracks.find(t=>t.b)?.b;hs(!tracks.length?'Pokaż całą dłoń do kamery':on>1?'Dwie dłonie: przybliżanie':drag?'Trzymasz: '+FT[drag.f.t][0].toLowerCase():on?'Obracanie domu':B?'Przytrzymaj: '+(B.textContent.trim()||'kolor'):'Widzę dłoń. Zetknij kciuk z palcem wskazującym')}
+function handsOff(){document.body.classList.remove('hands');$('sens').hidden=true;R.setPixelRatio(Math.min(devicePixelRatio,2));size();stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;for(const t of[...tracks])drop(t);$('cam').hidden=true;$('hand').setAttribute('aria-pressed',false)}
 $('hand').onclick=async()=>{if(stream)return handsOff();$('hand').disabled=true;let step='kamera';try{
   // Najpierw kamera, zaraz po dotknięciu. Element wideo jest widoczny, bo Safari nie odświeża wideo spoza strony.
   stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false});
   stream.getVideoTracks()[0].addEventListener('ended',handsOff);$('cam').hidden=false;video.srcObject=stream;hs('Kamera włączona');await video.play();
   step='biblioteka';hs('Wczytuję rozpoznawanie dłoni…');
   if(!hands){if(!self.Hands)await loadHands();const h=new self.Hands({locateFile:f=>HB+f});h.setOptions({maxNumHands:2,modelComplexity:1,minDetectionConfidence:.6,minTrackingConfidence:.55});h.onResults(onHands);await h.initialize();hands=h}
-  if(!stream)return;fails=0;got=0;t0=performance.now();R.setPixelRatio(Math.min(devicePixelRatio,1.25));size();$('hand').setAttribute('aria-pressed',true);say('Uszczypnij mebel i przesuń. Uszczypnij inne miejsce, aby obrócić dom. Dwie dłonie przybliżają.',7000)
+  if(!stream)return;fails=0;got=0;t0=performance.now();document.body.classList.add('hands');$('sens').hidden=false;R.setPixelRatio(Math.min(devicePixelRatio,1.25));size();$('hand').setAttribute('aria-pressed',true);say('Zatrzymaj dłoń na przycisku z lewej, aż kółko się wypełni. Uszczypnij mebel, aby go przesunąć, albo inne miejsce, aby obrócić dom.',8000)
  }catch(e){handsOff();say(e.name==='NotAllowedError'?'Brak zgody na kamerę. Zezwól na nią w ustawieniach strony w przeglądarce i spróbuj ponownie.':`Dłonie nie ruszyły (${step}): ${e.name||''} ${e.message||e}`,0)}finally{$('hand').disabled=false}};
 
 /* ---------- PĘTLA ---------- */
@@ -393,7 +421,7 @@ function frame(){requestAnimationFrame(frame);
 size();V.r=31*fit();applyAll();varUI();sunSet();setMode('dom');save();
 say('Dotknij elementu, aby zmienić kolor. Zdejmij dach, aby przesuwać meble.',6000);
 document.fonts?.ready.then(size);
-self.__t={onHands,st,items,clash,setMode,V,house,cam,G,get sel(){return sel}};
+self.__t={onHands,get mode(){return mode},st,items,clash,setMode,V,house,cam,G,get sel(){return sel}};
 frame();
 </script>
 </body>
