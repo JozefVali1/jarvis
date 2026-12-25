@@ -27,3 +27,8 @@ Adres Workera jest publiczny, więc limit zapytań i długości promptu trzeba e
 
 Ostatnie wiadomości każdego kafelka są zapisywane w `localStorage` przeglądarki.
 Usuwa je **Wyczyść wątek** (jeden kafelek) lub **Reset kafelków** (wszystkie).
+
+## Model domu
+
+`dom.html` to osobna strona z modelem 3D domu (Three.js) i tym samym sterowaniem dłońmi.
+Kolory, meble i warianty A/B/C zapisują się w `localStorage` przeglądarki.
